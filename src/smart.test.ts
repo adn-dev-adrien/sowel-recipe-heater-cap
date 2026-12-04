@@ -421,7 +421,7 @@ describe("modes in smart heating", () => {
     );
     await vi.advanceTimersByTimeAsync(60_000);
     const summary = String(state.get("summary"));
-    expect(summary).toMatch(/^Vide — arrivée \d\d\/\d\d 16:00 · préchauffe vers (0[89]|1\d):\d\d$/);
+    expect(summary).toMatch(/^Préchauffe (0[89]|1\d):\d\d · arrivée 16:00$/);
     handle.stop();
   });
 });

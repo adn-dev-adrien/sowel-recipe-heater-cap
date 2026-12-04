@@ -123,6 +123,14 @@ late as possible to reach it on time (15 min margin):
 Icon `Thermometer`, summary ("Préchauffe → 22 °C à 06:30", "Congé détecté — 12 °C",
 "Séjour : nuit 17 °C"), countdown to the next presence check or the next change, pill.
 
+Planned pre-heat start (v1.3.0, asked by Adrien on 2026-12-04): when a pre-heat is planned but not
+started, its start time **leads** the summary, so it still shows when the line is truncated on a
+phone. The day is given only when it is not today: « Préchauffe 10:15 · arrivée 16:00 »,
+« Préchauffe demain 10:15 · arrivée 16:00 », « Préchauffe 06/12 10:15 · arrivée 16:00 ». Waiting for
+a guest, the arrival time is the context kept (dated only if it falls on another day than the
+start); otherwise the current state follows: « Préchauffe 06:15 · séjour : nuit 18 °C ». A
+pre-heat under way keeps « Préchauffe → 20 °C à 16:00 ».
+
 ## Out of scope
 
 Tariff shifting, heat pumps / setpoint thermostats (`presence-thermostat` covers those).

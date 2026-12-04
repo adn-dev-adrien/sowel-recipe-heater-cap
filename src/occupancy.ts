@@ -115,6 +115,33 @@ export function hm(ms: number): string {
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
+function localDay(ms: number): number {
+  const d = new Date(ms);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+}
+
+/** « 10:15 » today, « demain 10:15 » tomorrow, « 06/12 10:15 » later: a time read off a tile must say which day. */
+export function whenLabel(at: number, now: number): string {
+  const days = Math.round((localDay(at) - localDay(now)) / 86_400_000);
+  if (days === 0) return hm(at);
+  if (days === 1) return `demain ${hm(at)}`;
+  const d = new Date(at);
+  return `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")} ${hm(at)}`;
+}
+
+/**
+ * The pre-heat start leads the summary so a truncated line still shows it.
+ * The arrival is the one context worth keeping in full: « Préchauffe 10:15 · arrivée 16:00 ».
+ */
+export function preheatSummary(dueAt: number, now: number, base: string, arrival: number | null): string {
+  const lead = `Préchauffe ${whenLabel(dueAt, now)}`;
+  if (arrival !== null) {
+    const sameDay = localDay(arrival) === localDay(dueAt);
+    return `${lead} · arrivée ${sameDay ? hm(arrival) : whenLabel(arrival, now)}`;
+  }
+  return `${lead} · ${base.charAt(0).toLowerCase()}${base.slice(1)}`;
+}
+
 function durationLabel(ms: number): string {
   const min = Math.round(ms / 60_000);
   if (min < 60) return `${min} min`;
