@@ -81,6 +81,7 @@ import {
   type Source,
   type Stay,
   type Verdict,
+  preheatSummary,
 } from "./occupancy.js";
 
 // ============================================================
@@ -1885,8 +1886,10 @@ export function createRecipe(): RecipeDefinition {
 
         publish("target", target);
         publish("status", why || (want ? "heating" : "idle"));
-        const due = preheatDueAt !== null && preheatDueAt > now && !preheat && !why ? ` · préchauffe vers ${hm(preheatDueAt)}` : "";
-        publish("summary", summaryFor(verdict, target, why, stay) + due);
+        const base = summaryFor(verdict, target, why, stay);
+        const dueShown = preheatDueAt !== null && preheatDueAt > now && !preheat && !why;
+        const waitingArrival = source === "stays" && verdict.level === "away" && !!stay?.arrival && stay.arrival > now;
+        publish("summary", dueShown ? preheatSummary(preheatDueAt!, now, base, waitingArrival ? stay!.arrival! : null) : base);
         const countdown = verdict.nextCheckAt ?? preheat?.until ?? null;
         if (countdown !== null && countdown > now) publish("timerExpiresAt", new Date(countdown).toISOString());
         else if (published.get("timerExpiresAt") !== undefined) {
