@@ -58,6 +58,10 @@ function setup(opts: {
   departure?: number;
   open?: boolean;
   wish?: { mode?: string; setpoint?: unknown; stay?: number | null };
+  stayProperty?: number | null;
+  guestProperty?: number;
+  lastHeatedAt?: number;
+  heating?: boolean;
   params?: Record<string, unknown>;
   extra?: Eq[];
 }) {
@@ -71,6 +75,7 @@ function setup(opts: {
       { alias: "occupied", value: opts.occupied ?? true },
       { alias: "arrival", value: iso(arrival) },
       { alias: "departure", value: iso(opts.departure ?? DEPARTURE) },
+      ...(opts.stayProperty === null ? [] : [{ alias: "propertyId", value: opts.stayProperty ?? 1 }]),
     ],
     orderBindings: [],
   };
@@ -80,12 +85,18 @@ function setup(opts: {
       { alias: "guestMode", value: opts.wish?.mode ?? "" },
       { alias: "guestSetpoint", value: opts.wish?.setpoint ?? null },
       { alias: "guestStay", value: opts.wish?.stay === null ? "" : iso(opts.wish?.stay ?? arrival) },
+      { alias: "propertyId", value: opts.guestProperty ?? 1 },
     ],
     orderBindings: [{ alias: "thermostat_status", type: "text" }],
   };
   const byId = new Map([h1, room, stays, guest, sensor("out", 4), ...(opts.extra ?? [])].map((e) => [e.id, e]));
   const state = new Map<string, unknown>();
   if (opts.open) state.set("guestOpen", { arrival, departure: opts.departure ?? DEPARTURE });
+  if (opts.heating) {
+    state.set("heating", true);
+    h1.dataBindings[0].value = "ON";
+  }
+  if (opts.lastHeatedAt !== undefined) state.set("lastHeatedAt", opts.lastHeatedAt);
   state.set("model", { gain: 3.3, tau: 16, gainSamples: 5, tauSamples: 5 });
   const logs: string[] = [];
   const orders: Array<Record<string, unknown>> = [];
@@ -153,7 +164,7 @@ describe("validate (guest thermostat)", () => {
   });
 });
 
-describe("rule 1 — a pre-heat that had to heat opens the guest control", () => {
+describe("rule 1 — the house had to heat: a relay the recipe closed", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
@@ -161,12 +172,11 @@ describe("rule 1 — a pre-heat that had to heat opens the guest control", () =>
     const t = setup({ now: at(6, 8, 0), temp: 22, occupied: false });
     await advance(9 * 3_600_000);
     expect(t.state.get("guestOpen") ?? null).toBeNull();
-    expect(t.logs.some((l) => l.startsWith("Préchauffe utile"))).toBe(false);
+    expect(t.logs.some((l) => l.startsWith("Chauffe constatée"))).toBe(false);
     t.set(t.stays, "occupied", true);
-    t.set(t.guest, "guestMode", "comfort");
-    t.set(t.guest, "guestSetpoint", 22);
     await advance(60_000);
-    expect(t.state.get("target")).toBe(20);
+    expect(t.state.get("guestOpen") ?? null).toBeNull();
+    expect(t.orders.at(-1)).toMatchObject({ preheated: false, target: 20 });
     t.handle.stop();
   });
 
@@ -176,9 +186,50 @@ describe("rule 1 — a pre-heat that had to heat opens the guest control", () =>
     expect(t.state.get("guestOpen") ?? null).toBeNull();
     await advance(5 * 3_600_000);
     expect(t.state.get("guestOpen")).toEqual({ arrival: ARRIVAL, departure: DEPARTURE });
-    expect(t.logs).toContain("Préchauffe utile : pilotage voyageur ouvert jusqu'au 09/12 10:00");
+    expect(t.logs).toContain("Chauffe constatée : pilotage voyageur ouvert jusqu'au 09/12 10:00");
     const last = t.orders.at(-1)!;
     expect(last.preheated).toBe(true);
+    t.handle.stop();
+  });
+
+  it("mid-season: 19.9 °C for a 20 °C target closes no relay and opens nothing", async () => {
+    const t = setup({ now: at(6, 8, 0), temp: 20.1, occupied: false, params: { comfortTemp: 20 } });
+    await advance(9 * 3_600_000);
+    expect(t.state.get("guestOpen") ?? null).toBeNull();
+    expect(t.state.get("lastHeatedAt") ?? null).toBeNull();
+    t.handle.stop();
+  });
+
+  it("back-to-back stays: a relay closed 30 h before the arrival opens it at arrival", async () => {
+    const t = setup({ now: ARRIVAL - 3_600_000, temp: 21, occupied: false, lastHeatedAt: ARRIVAL - 30 * 3_600_000 });
+    await advance(60_000);
+    expect(t.state.get("guestOpen")).toEqual({ arrival: ARRIVAL, departure: DEPARTURE });
+    t.handle.stop();
+  });
+
+  it("back-to-back stays: a relay closed 50 h before the arrival does not", async () => {
+    const t = setup({ now: ARRIVAL - 3_600_000, temp: 21, occupied: false, lastHeatedAt: ARRIVAL - 50 * 3_600_000 });
+    await advance(60_000);
+    expect(t.state.get("guestOpen") ?? null).toBeNull();
+    t.handle.stop();
+  });
+
+  it("a manual press on a relay does not count", async () => {
+    const t = setup({ now: at(7, 12, 0), temp: 21 });
+    await advance(60_000);
+    t.set(t.h1, "state", "ON");
+    await advance(10 * 60_000);
+    expect(t.state.get("lastHeatedAt") ?? null).toBeNull();
+    expect(t.state.get("guestOpen") ?? null).toBeNull();
+    t.handle.stop();
+  });
+
+  it("radiators handed back for a mute sensor do not count", async () => {
+    const t = setup({ now: at(7, 12, 0), temp: 21 });
+    t.set(t.room, "temperature", undefined);
+    await advance(10 * 60_000);
+    expect(t.state.get("lastHeatedAt") ?? null).toBeNull();
+    expect(t.state.get("guestOpen") ?? null).toBeNull();
     t.handle.stop();
   });
 
@@ -239,8 +290,18 @@ describe("rule 2 — when the guest's wish is honoured", () => {
   it("ignores it when the room is not occupied", async () => {
     expect((await target({ now: noon, open: true, occupied: false, wish: { mode: "comfort", setpoint: 21 } })).v).toBe(20);
   });
-  it("ignores it when the control was never opened", async () => {
-    expect((await target({ now: noon, wish: { mode: "comfort", setpoint: 21 } })).v).toBe(20);
+  it("honours a wish on a room without its own opening (lodging-wide opening)", async () => {
+    expect((await target({ now: noon, temp: 21, wish: { mode: "comfort", setpoint: 21 } })).v).toBe(21);
+  });
+  it("ignores the wish of a thermostat of another property", async () => {
+    expect((await target({ now: noon, open: true, guestProperty: 2, wish: { mode: "comfort", setpoint: 21 } })).v).toBe(20);
+    expect((await target({ now: noon, guestProperty: 2, wish: { mode: "comfort", setpoint: 21 } })).v).toBe(20);
+  });
+  it("fails closed when the stays equipment has no propertyId", async () => {
+    expect((await target({ now: noon, open: true, stayProperty: null, wish: { mode: "comfort", setpoint: 21 } })).v).toBe(20);
+  });
+  it("a room with no wish and no own opening keeps its plan", async () => {
+    expect((await target({ now: at(7, 2, 0), temp: 21 })).v).toBe(17);
   });
   it("ignores a wish stamped with another stay's arrival", async () => {
     const r = await target({ now: at(7, 2, 0), open: true, wish: { mode: "comfort", setpoint: 21, stay: at(1, 16, 0) } });
@@ -278,6 +339,15 @@ describe("rule 2 — when the guest's wish is honoured", () => {
   });
   it("ignores a setpoint that is not a number", async () => {
     expect((await target({ now: noon, open: true, wish: { mode: "comfort", setpoint: "chaud" } })).v).toBe(20);
+  });
+  it("the temp >= maxTemp cut holds even when the hysteresis margin does not", async () => {
+    // wish 22 clamped to 21.9; the room sits at 22.05 with the relay already closed:
+    // below target + 0.2, so only the maxTemp cut can open it.
+    const t = setup({ now: noon, open: true, temp: 22.05, heating: true, wish: { mode: "comfort", setpoint: 22 }, params: { maxTemp: 22, hysteresis: 0.1 } });
+    await advance(60_000);
+    expect(t.state.get("target")).toBe(21.9);
+    expect(on(t.h1)).toBe(false);
+    t.handle.stop();
   });
   it("never goes above the cap even when the room is hot", async () => {
     const t = setup({ now: noon, open: true, temp: 24.5, wish: { mode: "comfort", setpoint: 22 } });
@@ -402,7 +472,7 @@ describe("rule 5 — status order", () => {
   });
 
   it("says preheated: false while nothing opened it", async () => {
-    const t = setup({ now: at(7, 12, 0), temp: 18 });
+    const t = setup({ now: at(7, 12, 0), temp: 21 });
     await advance(5_000);
     expect(t.orders[0]).toMatchObject({ preheated: false, ownerMode: "auto", target: 20 });
     t.handle.stop();

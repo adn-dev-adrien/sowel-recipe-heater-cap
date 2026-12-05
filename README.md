@@ -33,13 +33,16 @@ Strong sun forecast within the hour defers heating when the room is within 0.6 �
 
 **Guest thermostat (optional, `guestThermostat`, stays source only).** Bind the equipment published by
 the guestFlow plugin (« Thermostat voyageur », see spec `specs/005-guest-thermostat/spec.md`) and the
-guest of a room may drive it from their app — but only once a pre-heat *had to heat* for the stay
-(the room was below the pre-heat target when it started; a summer arrival with a warm room never
-counts). From then until departure, as long as the room is occupied and the pill is on Auto:
+guest of a room may drive it from their app — but only once the house *had to heat*: the recipe
+closed a relay itself (not a manual press, not radiators handed back to their thermostat) at any time
+between 48 h before arrival and departure (a summer arrival with a warm room never counts). From then
+until departure, as long as the room is occupied and the pill is on Auto:
 
 - no wish yet → `comfortTemp`, day **and** night; a comfort wish → its setpoint, clamped to 17–22 °C
   and under `maxTemp − hysteresis`; a frost wish → `frostTemp`. A wish stamped with another stay's
-  arrival is never applied.
+  arrival, or given by a thermostat of another property than the stays equipment's `propertyId`, is
+  never applied. A wish does not need this room's own opening (the opening is lodging-wide, checked by
+  `guest-home`); a room with no wish and no opening of its own keeps its plan.
 - presence detection (`idleAfter`) no longer lowers the room, and no pre-heat is planned; the
   open-window cut-off, the no-effect alarm and the cap are unchanged.
 - the owner's pill wins: in Confort, Absent or Pause the wish is ignored (logged once).
