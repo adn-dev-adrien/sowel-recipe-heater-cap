@@ -114,3 +114,15 @@ Validation refuses `faultAfter` under 30 min, `faultRise` outside 0.1–2, `slow
 ## Release
 
 `v1.4.0`, through the personal source; existing instances get the defaults, nothing to reconfigure.
+
+## Implementation notes
+
+- The alarm id is `heater-cap:fault:<zoneId>:<sensorId>` (the recipe context has no instance id).
+  `eventBus.emit` is optional in the recipe's context type and every call is guarded.
+- A raised fault is persisted in `ctx.state` (`fault`: raise time and lowest reading) and stays
+  raised if the instance goes to frost/off or the sensor goes mute: only reaching the target
+  (while heating) resolves it. `stop()` does not resolve it.
+- The tile shows `fault` only when nothing more specific applies (window cut, mute sensor, coast,
+  sun keep their own status).
+- The slow detector shares the fast one's re-arm and recovery rules; the first tick of a driven
+  instance that is not yet heating re-arms it for 15 min, as for the fast one.
