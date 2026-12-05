@@ -53,7 +53,8 @@ avec la source Séjours »).
    stay or no stay.
 2. **The guest's wish** is the device's `guestMode` (`comfort` | `frost`) and `guestSetpoint`, honoured
    only when **all** hold — code, not settings:
-   - the stays equipment reads `occupied`;
+   - the stays equipment reads `occupied` and `now` is before its `departure` (a departure reached before
+     `occupied` falls must already end the wish — found at implementation, 2026-12-05);
    - `guestStay` (stamped by the plugin, the arrival of the stay the order was given in) equals the
      current stay's arrival, parsed with `readStay`'s own date parser — a wish from the previous guest
      is never applied;
