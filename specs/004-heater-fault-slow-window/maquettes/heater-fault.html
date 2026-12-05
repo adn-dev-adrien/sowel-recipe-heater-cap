@@ -1,0 +1,450 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Radiateur sans effet et fenêtre entrouverte</title>
+<style>
+:root {
+  --bg: #f6f5f2; --card: #ffffff; --ink: #1d1d1b; --muted: #636260; --line: #e2e0da;
+  --on: #1f7a4d; --on-bg: #e3f3ea; --off: #b3361f; --off-bg: #fbe7e2; --mid: #7d6219; --mid-bg: #f8f0d8;
+  --accent: #2c5d8f; --accent-bg: #e6eef7; --band: rgba(31,122,77,.12); --hatch: rgba(107,106,102,.12);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #161615; --card: #21211f; --ink: #ecebe6; --muted: #a8a7a1; --line: #3a3936;
+    --on: #6fd3a0; --on-bg: #1d3328; --off: #f08a74; --off-bg: #3a221d; --mid: #e3c56f; --mid-bg: #352d17;
+    --accent: #8db8e6; --accent-bg: #1f2c3a; --band: rgba(111,211,160,.13); --hatch: rgba(160,159,153,.14);
+  }
+}
+* { box-sizing: border-box; }
+::selection { background: var(--accent-bg); color: var(--ink); }
+body { margin: 0; background: var(--bg); color: var(--ink);
+  font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+main { max-width: 780px; margin: 0 auto; padding: 28px 16px 56px; }
+h1 { font-size: 23px; line-height: 1.2; letter-spacing: -0.01em; margin: 0 0 4px; text-wrap: balance; }
+h2 { font-size: 16px; margin: 0 0 10px; }
+.sub { color: var(--muted); margin: 0 0 22px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 18px; margin-bottom: 18px; }
+ul { margin: 0; padding-left: 20px; }
+li { margin: 4px 0; }
+p { margin: 0 0 10px; max-width: 70ch; }
+.note { color: var(--muted); font-size: 13px; }
+.tabs { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--line); border-radius: 999px; padding: 3px; margin-bottom: 12px; gap: 2px; }
+.tabs button { border: 0; background: none; color: var(--muted); padding: 6px 13px; border-radius: 999px; font: inherit; font-size: 14px; cursor: pointer; }
+.tabs button.sel { background: var(--accent-bg); color: var(--accent); font-weight: 600; }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+svg.chart { width: 100%; height: auto; display: block; }
+svg text { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 13px; color: var(--muted); margin-top: 6px; }
+.sw { display: inline-block; width: 14px; height: 10px; border-radius: 2px; vertical-align: -1px; margin-right: 6px; }
+.verdict { margin-top: 10px; padding: 10px 12px; border-radius: 8px; background: var(--accent-bg); }
+.verdict.bad { background: var(--off-bg); }
+.verdict.good { background: var(--on-bg); }
+.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 12px; }
+@media (max-width: 640px) { .grid { grid-template-columns: 1fr; } }
+.tile { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+.tile .name { font-weight: 600; display: flex; align-items: center; gap: 8px; }
+.tile .sum { color: var(--muted); font-size: 14px; margin-top: 2px; min-height: 42px; }
+.tile .sum.fault { color: var(--off); font-weight: 600; }
+.pill { display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 999px; margin-top: 6px; }
+.pill.on { background: var(--on-bg); color: var(--on); }
+.pill.off { background: var(--line); color: var(--muted); }
+.pill.win { background: var(--mid-bg); color: var(--mid); }
+.pill.fault { background: var(--off-bg); color: var(--off); }
+.big { font-size: 28px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+.feed { list-style: none; padding: 0; margin: 0; font-size: 13px; max-height: 190px; overflow: auto; }
+.feed li { display: flex; gap: 8px; border-top: 1px solid var(--line); padding: 6px 0; }
+.feed li:first-child { border-top: 0; }
+.feed time { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 40px; }
+.feed svg { flex: none; margin-top: 2px; }
+.feed .empty { color: var(--muted); }
+.ctrl { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 12px; }
+.ctrl button { border: 1px solid var(--line); background: var(--card); color: var(--ink); border-radius: 8px; padding: 7px 12px; font: inherit; font-size: 14px; cursor: pointer; }
+.ctrl button:hover { border-color: var(--accent); }
+.ctrl button:active { transform: scale(.97); }
+.ctrl button:disabled { opacity: .45; cursor: default; transform: none; }
+input[type=range] { width: 100%; accent-color: var(--accent); }
+.params { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 14px; }
+@media (max-width: 640px) { .params { grid-template-columns: 1fr; } }
+.params label { font-size: 13px; color: var(--muted); display: block; }
+.params input { width: 100%; font: inherit; font-variant-numeric: tabular-nums; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); }
+.params input[aria-invalid=true] { border-color: var(--off); background: var(--off-bg); }
+.err { color: var(--off); font-size: 12px; min-height: 18px; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
+td, th { text-align: left; padding: 6px 8px; border-top: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 600; }
+fieldset { border: 0; padding: 0; margin: 0 0 16px; }
+legend { font-weight: 600; margin-bottom: 6px; padding: 0; }
+.opt { display: flex; gap: 8px; align-items: flex-start; padding: 6px 8px; border-radius: 8px; cursor: pointer; }
+.opt:hover { background: var(--bg); }
+.opt input { margin-top: 4px; accent-color: var(--accent); }
+.opt small { display: block; color: var(--muted); }
+textarea { width: 100%; min-height: 150px; font: 13px/1.5 ui-monospace, Menlo, monospace; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); }
+.ctrl button.copy { border: 0; background: var(--accent); color: #fff; border-radius: 8px; padding: 9px 16px; font: inherit; font-weight: 600; cursor: pointer; }
+.copy:active { transform: scale(.97); }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } .ctrl button:active, .copy:active { transform: none; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Prévenir quand un radiateur ne chauffe pas, voir une fenêtre entrouverte</h1>
+  <p class="sub">Spec 004 · recette Chauffage intelligent · données réelles du gîte, 4 et 5 décembre 2026</p>
+
+  <section class="card">
+    <h2>En bref</h2>
+    <ul>
+      <li><b>Constat :</b> la recette allume les radiateurs des chambres, mais la pièce ne monte pas. Personne n'est prévenu, les clients ont froid.</li>
+      <li><b>Proposé A :</b> radiateur allumé depuis 2 h, pièce encore froide et pas +0,3 °C → alerte « Radiateur sans effet » (tuile, Activité, notification). La recette continue de chauffer.</li>
+      <li><b>Proposé B :</b> la pièce perd 1 °C en 1 h alors que le radiateur chauffe → fenêtre entrouverte, chauffage coupé comme pour une fenêtre grande ouverte.</li>
+      <li><b>Hors champ :</b> salle de bain (mode plafond, c'est la télécommande qui décide), mode hors-gel. On ne sait pas distinguer un radiateur éteint d'un thermostat trop bas ou d'une fenêtre restée ouverte : le message cite les trois.</li>
+      <li><b>Risque :</b> un radiateur vraiment trop faible par grand froid déclenche l'alerte, et c'est une vraie info. Le soleil peut masquer une panne : un oubli, jamais une fausse alerte.</li>
+    </ul>
+  </section>
+
+  <section class="card">
+    <h2>Rejoué sur ce qui s'est passé</h2>
+    <div class="tabs" id="roomTabs" role="tablist"></div>
+    <svg class="chart" id="realChart" viewBox="0 0 740 230" role="img" aria-label="Température de la pièce et périodes de chauffe"></svg>
+    <div class="legend">
+      <span><span class="sw" style="background:var(--band)"></span>La recette chauffe (surveillé)</span>
+      <span><span class="sw" style="background:var(--hatch)"></span>Relais rendu au redémarrage de Sowel (pas surveillé)</span>
+      <span><span class="sw" style="background:var(--accent)"></span>Température</span>
+      <span><span class="sw" style="background:var(--off)"></span>Alerte levée</span>
+    </div>
+    <div class="verdict" id="realVerdict"></div>
+    <p class="note" style="margin-top:8px">Heures de Paris, du 4/12 4h au 5/12 12h. Le rejeu suit les réglages du simulateur ci-dessous : change le délai ou le gain minimum et regarde où l'alerte tombe.</p>
+  </section>
+
+  <section class="card">
+    <h2>Essaie</h2>
+    <div class="tabs" id="scenTabs" role="tablist"></div>
+    <svg class="chart" id="simChart" viewBox="0 0 740 170" role="img" aria-label="Simulation"></svg>
+    <input type="range" id="clock" min="0" max="300" step="1" value="0" aria-label="Heure de la simulation">
+    <div class="ctrl">
+      <button type="button" id="play">Lancer</button>
+      <button type="button" id="openWin">Ouvrir la fenêtre</button>
+      <button type="button" id="closeWin">Fermer la fenêtre</button>
+      <button type="button" id="repair">Réparer le radiateur</button>
+      <button type="button" id="reset">Recommencer</button>
+    </div>
+    <div class="grid">
+      <div class="tile" aria-live="polite">
+        <div class="name">Chambre Nord <span class="note" style="font-weight:400">Chauffage intelligent</span></div>
+        <div class="big" id="simTemp">16,0 °C</div>
+        <div class="sum" id="simSum"></div>
+        <span class="pill" id="simPill"></span>
+      </div>
+      <div class="tile">
+        <div class="name">Activité</div>
+        <ul class="feed" id="feed"></ul>
+      </div>
+    </div>
+    <div class="params">
+      <div><label for="pAfter">Sans effet depuis (min)</label><input id="pAfter" type="number" inputmode="numeric" value="120" min="30" max="360" step="10"><div class="err" id="eAfter"></div></div>
+      <div><label for="pRise">Gain minimum (°C)</label><input id="pRise" type="number" inputmode="decimal" value="0.3" min="0.1" max="2" step="0.1"><div class="err" id="eRise"></div></div>
+      <div><label for="pSlow">Fenêtre : chute lente en 1 h (°C)</label><input id="pSlow" type="number" inputmode="decimal" value="1" min="0.7" max="5" step="0.1"><div class="err" id="eSlow"></div></div>
+    </div>
+    <p class="note">Pièce à 16 °C, consigne 20 °C, 2 °C dehors. La sonde remonte toutes les 10 min. La détection rapide existante (0,6 °C en 10 min) reste active.</p>
+  </section>
+
+  <section class="card">
+    <h2>À trancher</h2>
+    <form id="choices">
+      <fieldset>
+        <legend>1. Délai avant l'alerte « Radiateur sans effet »</legend>
+        <label class="opt"><input type="radio" name="q1" value="2 h" checked><span>2 h (recommandé)<small>Aurait prévenu le 4/12 à 16h05 (Nord) et 16h55 (Sud, Sud-Est), au moment de l'arrivée des clients.</small></span></label>
+        <label class="opt"><input type="radio" name="q1" value="3 h"><span>3 h<small>Moins de risque d'alerte pour un radiateur lent à démarrer.</small></span></label>
+        <label class="opt"><input type="radio" name="q1" value="1 h"><span>1 h<small>Plus tôt, mais un radiateur en chauffe peut ne pas encore se voir.</small></span></label>
+      </fieldset>
+      <fieldset>
+        <legend>2. Où prévenir</legend>
+        <label class="opt"><input type="radio" name="q2" value="Alarme Activité + notification + tuile" checked><span>Alarme dans l'Activité, notification et tuile (recommandé)<small>Comme une pile faible : tu le sais sans ouvrir Sowel.</small></span></label>
+        <label class="opt"><input type="radio" name="q2" value="Tuile et journal seulement"><span>Tuile et journal seulement<small>Visible seulement si tu regardes.</small></span></label>
+      </fieldset>
+      <fieldset>
+        <legend>3. Pendant l'alerte</legend>
+        <label class="opt"><input type="radio" name="q3" value="Continuer à chauffer" checked><span>Continuer à chauffer (recommandé)<small>Un radiateur faible chauffe quand même un peu ; le couper serait pire.</small></span></label>
+        <label class="opt"><input type="radio" name="q3" value="Couper le relais"><span>Couper le relais<small>Économise si le radiateur est vraiment éteint, mais pénalise un radiateur faible.</small></span></label>
+      </fieldset>
+      <fieldset>
+        <legend>4. Seuil de la fenêtre entrouverte</legend>
+        <label class="opt"><input type="radio" name="q4" value="1 °C en 1 h" checked><span>1 °C en 1 h (recommandé)<small>Une pièce chauffée ne perd jamais ça ; la Chambre Nord a perdu 1,7 °C le 4/12 à 23h.</small></span></label>
+        <label class="opt"><input type="radio" name="q4" value="0,8 °C en 1 h"><span>0,8 °C en 1 h<small>Plus sensible, plus de fausses coupures par grand vent.</small></span></label>
+        <label class="opt"><input type="radio" name="q4" value="1,5 °C en 1 h"><span>1,5 °C en 1 h<small>Ne voit que les fenêtres bien ouvertes.</small></span></label>
+      </fieldset>
+      <fieldset>
+        <legend>5. Surveiller la fenêtre quand la recette a déjà coupé</legend>
+        <label class="opt"><input type="radio" name="q5" value="Non" checked><span>Non (recommandé)<small>Radiateur coupé, une fenêtre ouverte ne coûte rien ; dès que la recette rallume, la règle B la voit.</small></span></label>
+        <label class="opt"><input type="radio" name="q5" value="Oui"><span>Oui<small>Prévient plus tôt, mais il faut deviner le refroidissement normal de la pièce : plus de fausses alertes.</small></span></label>
+      </fieldset>
+    </form>
+    <textarea id="summary" readonly aria-label="Résumé des choix"></textarea>
+    <div class="ctrl"><button type="button" class="copy" id="copy">Copier</button><span class="note" id="copied" aria-live="polite"></span></div>
+  </section>
+</main>
+<script>
+var REAL = {"Nord":{"t":[[1,15.3],[31,15.19],[61,15.12],[91,15],[121,14.9],[151,14.84],[181,14.75],[211,14.7],[234,15.01],[241,15.01],[256,15.47],[265,15.79],[271,16],[281,16.33],[292,16.64],[301,16.95],[312,17.29],[331,17.65],[354,17.98],[361,18.1],[391,18.31],[421,18.3],[451,18.45],[479,18.45],[481,18.72],[511,18.81],[541,18.79],[571,18.7],[601,18.67],[631,18.65],[661,18.53],[691,18.34],[718,18.34],[721,18.1],[751,17.9],[781,17.79],[811,17.93],[841,18.22],[871,18.31],[895,18.64],[901,18.69],[931,18.7],[956,18.7],[961,18.59],[991,18.54],[1015,18.85],[1021,18.98],[1051,19.18],[1071,19.49],[1081,19.6],[1111,19.75],[1141,20],[1149,19.68],[1157,19.37],[1166,19.06],[1171,18.9],[1185,18.59],[1194,18.59],[1200,18.28],[1218,17.96],[1231,17.79],[1256,17.48],[1261,17.43],[1291,17.16],[1321,16.95],[1351,16.78],[1381,16.64],[1411,16.55],[1432,16.55],[1441,16.47],[1471,16.36],[1501,16.31],[1531,16.24],[1561,16.24],[1591,16.21],[1621,16.29],[1651,16.19],[1671,16.19],[1675,16.5],[1681,16.72],[1693,17.06],[1707,17.37],[1727,17.77],[1741,17.8]],"on":[[601,1080],[1245,1920]],"rendu":[[66,601]]},"Sud":{"t":[[30,15.58],[60,15.49],[90,15.39],[120,15.28],[150,15.18],[180,15.12],[210,15.03],[240,15.21],[259,15.52],[270,15.77],[282,16.08],[297,16.42],[309,16.82],[321,17.13],[330,17.3],[349,17.62],[360,17.78],[390,18.08],[420,18.23],[450,18.49],[471,18.81],[480,18.95],[500,19.26],[510,19.37],[540,19.54],[570,19.52],[600,19.52],[630,19.4],[660,19.18],[690,18.95],[720,18.65],[750,18.39],[780,18.17],[809,18.17],[840,18.17],[870,18.2],[900,18.39],[930,18.43],[960,18.39],[990,18.56],[1020,18.72],[1047,18.72],[1050,18.98],[1080,19.26],[1110,19.41],[1133,19.72],[1140,19.75],[1170,19.67],[1200,19.56],[1230,19.54],[1260,19.67],[1286,19.67],[1319,19.92],[1349,19.97],[1379,19.98],[1409,19.95],[1439,19.98],[1469,19.98],[1499,19.98],[1524,19.98],[1529,19.92],[1559,19.89],[1589,19.89],[1619,19.75],[1649,19.54],[1677,19.22],[1709,18.9],[1739,19.17]],"on":[[651,1080],[1649,1920]],"rendu":[[66,651]]},"SudEst":{"t":[[21,15.26],[51,15.17],[61,15.17],[81,15.07],[111,14.97],[141,14.89],[171,14.82],[201,14.73],[231,14.78],[259,15.09],[273,15.43],[287,15.74],[299,15.83],[303,16.14],[316,16.47],[336,16.9],[351,17.15],[374,17.47],[381,17.56],[409,17.88],[432,18.22],[441,18.36],[462,18.67],[471,18.84],[495,19.15],[501,19.2],[531,19.43],[538,19.43],[561,19.49],[591,19.48],[621,19.43],[651,19.32],[681,19.12],[711,18.86],[738,18.55],[771,18.26],[801,18.1],[831,18.1],[861,18.04],[891,18.11],[921,18.22],[951,18.13],[981,18.11],[1011,18.23],[1041,18.48],[1071,18.8],[1101,18.98],[1131,19.25],[1161,19.14],[1191,18.89],[1221,18.73],[1251,18.66],[1281,18.64],[1311,18.62],[1341,18.61],[1371,18.61],[1401,18.59],[1431,18.55],[1461,18.55],[1491,18.55],[1521,18.53],[1551,18.59],[1581,18.53],[1611,18.5],[1641,18.45],[1671,18.39],[1701,18.3],[1729,18.3]],"on":[[651,1080],[1245,1920]],"rendu":[[66,651]]},"Grenier":{"t":[[5,13.73],[35,13.67],[65,13.63],[95,13.58],[125,13.54],[155,13.49],[185,13.43],[215,13.38],[245,13.4],[275,13.58],[305,13.88],[329,14.22],[335,14.27],[365,14.58],[395,14.89],[425,15.06],[455,15.2],[485,15.33],[512,15.66],[522,16.1],[526,16.46],[530,16.78],[534,17.14],[538,17.45],[544,17.79],[550,18.22],[556,18.58],[562,18.91],[568,19.28],[575,19.59],[584,19.91],[592,20.25],[605,20.19],[612,19.86],[620,19.54],[631,19.23],[665,19.54],[678,19.86],[690,20.17],[714,19.97],[723,19.63],[753,19.59],[772,19.74],[784,20.06],[796,20.39],[815,20.16],[823,19.83],[832,19.48],[845,19.25],[870,19.56],[886,19.97],[897,20.28],[905,20.34],[918,20.03],[927,19.72],[935,19.48],[965,19.39],[974,19.71],[982,20.03],[991,20.03],[993,20.36],[1025,20.13],[1043,19.8],[1055,19.63],[1070,19.32],[1085,19.11],[1115,18.86],[1145,18.87],[1175,18.77],[1205,18.62],[1230,18.62],[1235,18.48],[1265,18.42],[1295,18.42],[1325,18.39],[1355,18.3],[1385,18.28],[1415,18.12],[1445,18.01],[1468,18.01],[1475,17.93],[1505,17.9],[1518,18.22],[1528,18.53],[1535,18.75],[1544,19.06],[1555,19.39],[1565,19.63],[1576,19.94],[1593,20.25],[1620,19.92],[1637,19.5],[1655,19.32],[1678,19.63],[1685,19.77],[1699,20.08],[1706,20.08],[1712,20.39],[1743,20.06]],"on":[[500,592],[620,695],[723,796],[832,897],[935,993],[1493,1593],[1637,1712],[1745,1748]],"rendu":[]}};
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var fmt = function (v, d) { return v.toFixed(d === undefined ? 1 : d).replace(".", ",") + " °C"; };
+  var params = { after: 120, rise: 0.3, slow: 1 };
+  var ICON = {
+    warn: '<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5 15 14H1z" fill="none" stroke="var(--off)" stroke-width="1.6" stroke-linejoin="round"/><path d="M8 6v4M8 11.8v.4" stroke="var(--off)" stroke-width="1.6" stroke-linecap="round"/></svg>',
+    ok: '<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="var(--on)" stroke-width="1.6"/><path d="m5 8.2 2 2 4-4.2" fill="none" stroke="var(--on)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    win: '<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2" width="12" height="12" rx="1.5" fill="none" stroke="var(--mid)" stroke-width="1.6"/><path d="M8 2v12M2 8h12" stroke="var(--mid)" stroke-width="1.2"/></svg>',
+    info: '<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="var(--muted)" stroke-width="1.6"/><path d="M8 7v4M8 4.8v.4" stroke="var(--muted)" stroke-width="1.6" stroke-linecap="round"/></svg>'
+  };
+
+  /* ── Rule A on any series: samples [{t (min), v}], heating(t) → bool, target(t) ── */
+  function ruleA(samples, heatingAt, targetAt, tEnd, step) {
+    var events = [], raised = null, minSince = null, heatStart = null;
+    function valAt(t) { var v = null; for (var i = 0; i < samples.length && samples[i].t <= t; i++) v = samples[i].v; return v; }
+    for (var t = 0; t <= tEnd; t += step) {
+      var h = heatingAt(t), v = valAt(t);
+      if (!h) heatStart = null; else if (heatStart === null) heatStart = t;
+      if (v === null) continue;
+      if (raised !== null) {
+        minSince = Math.min(minSince, v);
+        if (h && v >= targetAt(t) - 0.3) { events.push({ t: t, type: "ok", v: v }); raised = null; }
+        continue;
+      }
+      if (heatStart === null || t - heatStart < params.after) continue;
+      var past = valAt(t - params.after);
+      if (past === null) continue;
+      if (v < targetAt(t) - 0.5 && v - past < params.rise) {
+        raised = t; minSince = v;
+        events.push({ t: t, type: "warn", from: past, v: v });
+      }
+    }
+    return events;
+  }
+
+  /* ── Real replay ── */
+  var ROOMS = [["Nord", "Chambre Nord"], ["Sud", "Chambre Sud"], ["SudEst", "Chambre Sud-Est"], ["Grenier", "Grenier"]];
+  var room = "Nord";
+  var T0_LOCAL_H = 4, SPAN = 32 * 60;
+  function localLabel(m) { var h = (T0_LOCAL_H + Math.floor(m / 60)) % 24; return h + "h"; }
+  function clockLabel(m) { var tot = T0_LOCAL_H * 60 + m; var h = Math.floor(tot / 60) % 24, mi = Math.round(tot % 60); return (Math.floor(tot / 1440) ? "5/12 " : "4/12 ") + h + "h" + String(mi).padStart(2, "0"); }
+  function realTarget(m) { var h = (T0_LOCAL_H + m / 60) % 24; return (h >= 22 || h < 7) ? 18 : 20; }
+
+  function drawSeries(svg, W, H, pad, tMax, yMin, yMax, samples, bands, marks, cursor) {
+    var x = function (t) { return pad.l + (t / tMax) * (W - pad.l - pad.r); };
+    var y = function (v) { return pad.t + (1 - (v - yMin) / (yMax - yMin)) * (H - pad.t - pad.b); };
+    var s = "";
+    bands.forEach(function (b) { s += '<rect x="' + x(b[0]) + '" y="' + pad.t + '" width="' + Math.max(1, x(b[1]) - x(b[0])) + '" height="' + (H - pad.t - pad.b) + '" fill="' + (b[2] || "var(--band)") + '"/>'; });
+    for (var g = Math.ceil(yMin); g <= yMax; g += 2) s += '<line x1="' + pad.l + '" x2="' + (W - pad.r) + '" y1="' + y(g) + '" y2="' + y(g) + '" stroke="var(--line)"/><text x="' + (pad.l - 6) + '" y="' + (y(g) + 4) + '" text-anchor="end">' + g + '°</text>';
+    return { s: s, x: x, y: y, finish: function (extra) {
+      var d = samples.map(function (p, i) { return (i ? "L" : "M") + x(p.t).toFixed(1) + " " + y(p.v).toFixed(1); }).join(" ");
+      s += '<path d="' + d + '" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round"/>';
+      marks.forEach(function (m) {
+        var c = m.type === "warn" ? "var(--off)" : m.type === "ok" ? "var(--on)" : "var(--mid)";
+        s += '<line x1="' + x(m.t) + '" x2="' + x(m.t) + '" y1="' + pad.t + '" y2="' + (H - pad.b) + '" stroke="' + c + '" stroke-width="1.5" stroke-dasharray="3 3"/><circle cx="' + x(m.t) + '" cy="' + y(m.v) + '" r="4.5" fill="' + c + '"/>';
+      });
+      if (cursor !== undefined) s += '<line x1="' + x(cursor) + '" x2="' + x(cursor) + '" y1="' + pad.t + '" y2="' + (H - pad.b) + '" stroke="var(--ink)" stroke-width="1.5"/>';
+      svg.innerHTML = s + (extra || "");
+    } };
+  }
+
+  function renderReal() {
+    var d = REAL[room];
+    var samples = d.t.map(function (p) { return { t: p[0], v: p[1] }; });
+    var heating = function (t) { return d.on.some(function (b) { return t >= b[0] && t < b[1]; }); };
+    var ev = ruleA(samples, heating, realTarget, SPAN, 5);
+    var W = 740, H = 230, pad = { l: 34, r: 10, t: 10, b: 24 };
+    var bands = (d.rendu || []).map(function (b) { return [b[0], b[1], "var(--hatch)"]; }).concat(d.on);
+    var ch = drawSeries($("realChart"), W, H, pad, SPAN, 13, 22, samples, bands, ev);
+    var ticks = "";
+    for (var m = 0; m <= SPAN; m += 240) ticks += '<text x="' + ch.x(m) + '" y="' + (H - 6) + '" text-anchor="middle">' + localLabel(m) + '</text>';
+    ch.finish(ticks);
+    var v = $("realVerdict"), first = ev.filter(function (e) { return e.type === "warn"; });
+    if (first.length) {
+      var e = first[0];
+      v.className = "verdict bad";
+      v.textContent = "Alerte levée le " + clockLabel(e.t) + " : chauffe depuis " + (params.after / 60).toFixed(1).replace(".0", "").replace(".", ",") + " h, " + fmt(e.from) + " → " + fmt(e.v) + "." + (first.length > 1 ? " " + (first.length - 1) + " autre(s) ensuite, après que la pièce a atteint la consigne." : "");
+    } else {
+      v.className = "verdict good";
+      v.textContent = "Aucune alerte : chaque période de chauffe fait monter la pièce.";
+    }
+  }
+
+  ROOMS.forEach(function (r) {
+    var b = document.createElement("button");
+    b.type = "button"; b.textContent = r[1]; b.setAttribute("role", "tab");
+    b.addEventListener("click", function () { room = r[0]; syncTabs("roomTabs", r[1]); renderReal(); });
+    $("roomTabs").appendChild(b);
+  });
+  function syncTabs(id, label) {
+    Array.prototype.forEach.call($(id).children, function (b) { var s = b.textContent === label; b.className = s ? "sel" : ""; b.setAttribute("aria-selected", s); });
+  }
+
+  /* ── Simulator ── */
+  var SCEN = [
+    { id: "ok", label: "Radiateur qui chauffe", power: 1.6 },
+    { id: "dead", label: "Radiateur éteint", power: 0 },
+    { id: "thermo", label: "Thermostat à 18 °C", power: 1.6, stopAt: 18 },
+    { id: "tilt", label: "Fenêtre entrouverte", power: 1.6, win: [40, 3.2] },
+    { id: "wide", label: "Fenêtre grande ouverte", power: 1.6, win: [40, 5] }
+  ];
+  var scen = SCEN[0], userEvents = [], now = 0, timer = null;
+  var TMAX = 300, TOUT = 2, TAU = 50, TARGET = 20;
+
+  function simulate(tEnd) {
+    var T = 16, power = scen.power, windowLoss = scen.win && scen.win[0] === 0 ? scen.win[1] : 0;
+    var shown = T, lastReport = -10, samples = [], ticks = [], feed = [];
+    var cut = null, cutMin = null, rearm = 0, fault = null, faultMin = null, heatStart = null, hist = [];
+    var heatingNow = false, status = "heating";
+    function log(t, type, text) { feed.push({ t: t, type: type, text: text }); }
+    for (var t = 0; t <= tEnd; t++) {
+      if (scen.win && t === scen.win[0]) windowLoss = scen.win[1];
+      userEvents.forEach(function (e) {
+        if (e.t !== t) return;
+        if (e.type === "open") windowLoss = 3.2;
+        if (e.type === "close") windowLoss = 0;
+        if (e.type === "repair") power = 1.6, scen = Object.assign({}, scen, { stopAt: null });
+      });
+      var radiatorOn = heatingNow && power > 0 && !(scen.stopAt && T >= scen.stopAt);
+      if (t > 0) T += ((radiatorOn ? power : 0) - (T - TOUT) / TAU - windowLoss * (T - TOUT) / 18) / 60;
+      if (t - lastReport >= 10) { shown = Math.round(T * 100) / 100; lastReport = t; samples.push({ t: t, v: shown }); }
+      hist.push({ t: t, v: shown, h: heatingNow });
+
+      // window detectors (only while heating, cut ends on +0.3 or 45 min)
+      if (cut !== null) {
+        cutMin = Math.min(cutMin, shown);
+        if (t - cut >= 45) { log(t, "info", "Fenêtre : 45 min de coupure atteints, chauffage rendu"); cut = null; rearm = t + 15; }
+        else if (shown >= cutMin + 0.3) { log(t, "ok", "Fenêtre : la température repart (" + fmt(shown) + "), chauffage rendu"); cut = null; rearm = t + 15; }
+      } else if (heatingNow && t >= rearm) {
+        var w10 = hist.filter(function (p) { return p.t >= t - 10 && p.h; }), w60 = hist.filter(function (p) { return p.t >= t - 60 && p.h; });
+        var peak10 = Math.max.apply(null, w10.map(function (p) { return p.v; })), peak60 = Math.max.apply(null, w60.map(function (p) { return p.v; }));
+        if (w10.length >= 10 && peak10 - shown >= 0.6) { cut = t; cutMin = shown; log(t, "win", "Chute de " + (peak10 - shown).toFixed(1).replace(".", ",") + " °C en moins de 10 min — fenêtre probablement ouverte, chauffage coupé"); }
+        else if (w60.length >= 60 && peak60 - shown >= params.slow) { cut = t; cutMin = shown; log(t, "win", "Chute lente de " + (peak60 - shown).toFixed(1).replace(".", ",") + " °C en 1 h — fenêtre probablement entrouverte, chauffage coupé"); }
+      }
+
+      var want = cut === null && (heatingNow ? shown < TARGET + 0.2 : shown < TARGET - 0.3);
+      if (want !== heatingNow) { heatingNow = want; }
+      if (!heatingNow) heatStart = null; else if (heatStart === null) heatStart = t;
+
+      // rule A
+      if (fault !== null) {
+        faultMin = Math.min(faultMin, shown);
+        if (heatingNow && shown >= TARGET - 0.3) { log(t, "ok", "Chambre Nord : consigne atteinte (" + fmt(shown) + "), radiateur de nouveau efficace"); fault = null; }
+      } else if (heatStart !== null && t - heatStart >= params.after) {
+        var past = hist[t - params.after].v;
+        if (shown < TARGET - 0.5 && shown - past < params.rise) {
+          fault = t; faultMin = shown;
+          log(t, "warn", "Chambre Nord : radiateur sans effet — chauffe depuis " + (params.after / 60).toFixed(1).replace(".0", "").replace(".", ",") + " h, " + fmt(past) + " → " + fmt(shown) + ". Radiateur arrêté, thermostat trop bas ou fenêtre ouverte ?");
+        }
+      }
+      status = cut !== null ? "win" : fault !== null ? "fault" : heatingNow ? "on" : "off";
+      ticks.push({ t: t, heating: heatingNow, cut: cut !== null });
+    }
+    return { T: shown, samples: samples, ticks: ticks, feed: feed, status: status, fault: fault !== null };
+  }
+
+  function bandsOf(ticks) {
+    var out = [], cur = null;
+    ticks.forEach(function (k) {
+      var kind = k.cut ? "var(--mid-bg)" : k.heating ? "var(--band)" : null;
+      if (cur && cur[2] === kind) { cur[1] = k.t + 1; return; }
+      if (cur && cur[2]) out.push(cur);
+      cur = [k.t, k.t + 1, kind];
+    });
+    if (cur && cur[2]) out.push(cur);
+    return out;
+  }
+
+  function renderSim() {
+    var r = simulate(now);
+    var W = 740, H = 170, pad = { l: 34, r: 10, t: 8, b: 22 };
+    var marks = r.feed.filter(function (f) { return f.type !== "info"; }).map(function (f) {
+      var p = r.samples.filter(function (s) { return s.t <= f.t; }).pop(); return { t: f.t, v: p ? p.v : 16, type: f.type };
+    });
+    var ch = drawSeries($("simChart"), W, H, pad, TMAX, 4, 22, r.samples, bandsOf(r.ticks), marks, now);
+    var ticks = '<line x1="' + pad.l + '" x2="' + (W - pad.r) + '" y1="' + ch.y(TARGET) + '" y2="' + ch.y(TARGET) + '" stroke="var(--muted)" stroke-dasharray="5 4"/><text x="' + (W - pad.r - 2) + '" y="' + (ch.y(TARGET) - 4) + '" text-anchor="end">consigne 20°</text>';
+    for (var m = 0; m <= TMAX; m += 60) ticks += '<text x="' + ch.x(m) + '" y="' + (H - 5) + '" text-anchor="middle">' + (m / 60) + ' h</text>';
+    ch.finish(ticks);
+    $("simTemp").textContent = fmt(r.T);
+    var sum = $("simSum"), pill = $("simPill");
+    var map = {
+      on: ["Séjour : jour 20 °C", "on", "Chauffe"],
+      off: ["Séjour : jour 20 °C", "off", "À la consigne"],
+      win: ["Fenêtre ouverte — chauffage coupé", "win", "Fenêtre"],
+      fault: ["Radiateur sans effet — Séjour : jour 20 °C", "fault", "Vérifier le radiateur"]
+    }[r.status];
+    sum.textContent = map[0]; sum.className = "sum" + (r.status === "fault" ? " fault" : "");
+    pill.className = "pill " + map[1]; pill.textContent = map[2];
+    var hm = function (t) { var h = 6 + Math.floor(t / 60); return h + "h" + String(t % 60).padStart(2, "0"); };
+    $("feed").innerHTML = r.feed.length ? r.feed.slice().reverse().map(function (f) {
+      return "<li><time>" + hm(f.t) + "</time>" + ICON[f.type] + "<span>" + f.text + "</span></li>";
+    }).join("") : '<li class="empty">Rien à signaler.</li>';
+    $("clock").value = now;
+    $("play").textContent = timer ? "Pause" : now >= TMAX ? "Revoir" : "Lancer";
+    $("repair").disabled = !(scen.id === "dead" || scen.id === "thermo") || userEvents.some(function (e) { return e.type === "repair"; });
+  }
+
+  function stop() { if (timer) { clearInterval(timer); timer = null; } }
+  function pickScen(s) {
+    stop(); scen = Object.assign({}, s); userEvents = []; now = 0;
+    syncTabs("scenTabs", s.label);
+    var reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduce) now = TMAX;
+    renderSim(); if (!reduce) play();
+  }
+  function play() {
+    if (timer) { stop(); renderSim(); return; }
+    if (now >= TMAX) now = 0;
+    timer = setInterval(function () { now = Math.min(TMAX, now + 3); if (now >= TMAX) stop(); renderSim(); }, 40);
+    renderSim();
+  }
+  SCEN.forEach(function (s) {
+    var b = document.createElement("button");
+    b.type = "button"; b.textContent = s.label; b.setAttribute("role", "tab");
+    b.addEventListener("click", function () { pickScen(s); });
+    $("scenTabs").appendChild(b);
+  });
+  $("play").addEventListener("click", play);
+  $("reset").addEventListener("click", function () { pickScen(SCEN.filter(function (s) { return s.id === scen.id; })[0]); });
+  $("clock").addEventListener("input", function (e) { stop(); now = +e.target.value; renderSim(); });
+  function addEvent(type) { userEvents = userEvents.filter(function (e) { return e.t < now || e.type !== type; }); userEvents.push({ t: now, type: type }); renderSim(); }
+  $("openWin").addEventListener("click", function () { addEvent("open"); });
+  $("closeWin").addEventListener("click", function () { addEvent("close"); });
+  $("repair").addEventListener("click", function () { addEvent("repair"); });
+
+  /* ── Params with refusal ── */
+  function bindParam(id, errId, key, check) {
+    $(id).addEventListener("input", function (e) {
+      var raw = e.target.value.replace(",", "."), v = parseFloat(raw), msg = isNaN(v) ? "Un nombre, s'il te plaît." : check(v);
+      e.target.setAttribute("aria-invalid", msg ? "true" : "false");
+      $(errId).textContent = msg ? msg + " Valeur gardée : " + String(params[key]).replace(".", ",") + "." : "";
+      if (msg) return;
+      params[key] = v; renderSim(); renderReal();
+    });
+  }
+  bindParam("pAfter", "eAfter", "after", function (v) { return v < 30 ? "Refusé : moins de 30 min, un radiateur n'a pas le temps de chauffer." : v > 360 ? "Refusé : au-delà de 6 h, l'alerte arrive le lendemain." : v % 5 ? "Par pas de 5 min." : ""; });
+  bindParam("pRise", "eRise", "rise", function (v) { return v < 0.1 ? "Refusé : sous 0,1 °C, c'est le bruit de la sonde." : v > 2 ? "Refusé : au-delà de 2 °C, même un bon radiateur déclenche." : ""; });
+  bindParam("pSlow", "eSlow", "slow", function (v) { return v < 0.7 ? "Refusé : doit dépasser la chute rapide (0,6 °C), sinon les deux détecteurs se confondent." : v > 5 ? "Refusé : au-delà de 5 °C en 1 h, la détection rapide l'a déjà vue." : ""; });
+
+  /* ── Choices summary ── */
+  function summary() {
+    var f = $("choices"), q = function (n) { return f.querySelector('input[name="' + n + '"]:checked').value; };
+    $("summary").value = "Spec 004 (heater-cap) — mes choix :\n" +
+      "1. Délai avant l'alerte : " + q("q1") + "\n" +
+      "2. Où prévenir : " + q("q2") + "\n" +
+      "3. Pendant l'alerte : " + q("q3") + "\n" +
+      "4. Seuil fenêtre entrouverte : " + q("q4") + "\n" +
+      "5. Surveiller la fenêtre quand la recette a coupé : " + q("q5");
+  }
+  $("choices").addEventListener("change", summary);
+  $("copy").addEventListener("click", function () {
+    var done = function () { $("copied").textContent = "Copié, colle-le dans la conversation."; };
+    if (navigator.clipboard) navigator.clipboard.writeText($("summary").value).then(done, function () { $("summary").select(); document.execCommand("copy"); done(); });
+    else { $("summary").select(); document.execCommand("copy"); done(); }
+  });
+
+  syncTabs("roomTabs", "Chambre Nord");
+  renderReal(); summary();
+  pickScen(SCEN[1]);
+})();
+</script>
+</body>
+</html>
