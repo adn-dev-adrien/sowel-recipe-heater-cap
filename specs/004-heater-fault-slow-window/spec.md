@@ -126,3 +126,15 @@ Validation refuses `faultAfter` under 30 min, `faultRise` outside 0.1–2, `slow
   sun keep their own status).
 - The slow detector shares the fast one's re-arm and recovery rules; the first tick of a driven
   instance that is not yet heating re-arms it for 15 min, as for the fast one.
+- Rule A runs in `auto` only. Forced comfort is left out because it suspends the window
+  heuristic, so a window left open there would read as a dead radiator.
+- A run is one unbroken stretch of ticks that reached the watch. A mode change, or a gap of more
+  than three ticks (pause, frost, unreadable stays), forgets the run and its readings. Heating on
+  both sides of a frost spell is never joined into one 2 h run.
+- Rule B runs only in the driven modes. In the cap mode the recipe never wants heat: the guest's
+  remote decides there, so a cooling towel radiator is not a window.
+- Validation checks the slow pair only where the drop heuristic runs (`dropDetection` on, no
+  contacts), and only when the instance set `slowDropDelta` or `slowDropWindow` itself. The
+  refused case is a slow drop *under* the fast one; an equal value is accepted. An older
+  instance whose `dropDelta`/`dropWindow` clash with the defaults keeps starting, and the slow
+  detector simply stays off at runtime.

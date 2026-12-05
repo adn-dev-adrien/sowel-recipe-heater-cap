@@ -205,27 +205,54 @@ describe("rule A: heater with no effect", () => {
     handle.stop();
   });
 
-  it("does not count relays that are on while the recipe does not want heat (vacant, stuck relay)", async () => {
-    const stays: Eq = {
-      id: "stays",
-      name: "Séjours",
-      type: "sensor",
-      dataBindings: [
-        { alias: "occupied", value: false },
-        { alias: "arrival", value: "" },
-        { alias: "departure", value: "" },
-      ],
-      orderBindings: [],
-    };
-    vi.setSystemTime(at(10, 0));
+  it("does not count relays left on before the recipe wants heat (hand-back, then the day starts)", async () => {
+    // 22:30, night target 17 °C, room at 16.9: no heat wanted. The relay was
+    // left on by a hand-back and ignores every order. The pre-heat for 07:00
+    // (at most 6 h ahead) later makes the recipe want heat; the radiator is dead.
+    // The alert must wait faultAfter of *wanted* heating, never compare with
+    // a reading taken while the relay was merely on.
+    vi.setSystemTime(at(22, 30));
     const h1 = heater("h1");
-    h1.dataBindings[0].value = "ON"; // left on by a hand-back
-    const room = sensor("room", 10);
-    const c = makeCtx([h1, room, sensor("out", 5), stays]);
+    h1.dataBindings[0].value = "ON";
+    const room = sensor("room", 16.9);
+    const c = makeCtx([h1, room, sensor("out", 5)]);
     c.ctx.dispatchOrder = async () => ({ success: true }); // the relay stays where it is
-    const handle = createRecipe().createInstance({ ...PARAMS, source: "stays", stays: "stays" }, c.ctx as never);
-    for (let i = 0; i < 300; i++) await vi.advanceTimersByTimeAsync(MIN);
-    expect(raised(c.alarms)).toHaveLength(0);
+    const handle = createRecipe().createInstance({ ...PARAMS, nightStart: "22:00", nightEnd: "07:00" }, c.ctx as never);
+    let wantedFrom: number | null = null;
+    let raisedAt: number | null = null;
+    for (let i = 0; i < 11 * 60; i++) {
+      await vi.advanceTimersByTimeAsync(MIN);
+      if (wantedFrom === null && c.state.get("status") === "heating") wantedFrom = Date.now();
+      if (raisedAt === null && raised(c.alarms).length > 0) raisedAt = Date.now();
+    }
+    expect(wantedFrom).not.toBeNull();
+    expect(wantedFrom! - at(22, 30)).toBeGreaterThan(2 * 60 * MIN); // the relay was on long before
+    expect(raisedAt).not.toBeNull();
+    expect(raisedAt! - wantedFrom!).toBeGreaterThanOrEqual(120 * MIN);
+    handle.stop();
+  });
+
+  it("does not join heating on both sides of a frost spell into one run", async () => {
+    // 10:00 heat wanted at 17 °C; 10:30 frost; 11:30 back to auto with a
+    // working radiator. Counting 10:00 → 12:00 as one run would compare 17.0
+    // with 16.9 and raise a false alert.
+    const s = scene({}, 17);
+    const handle = s.start();
+    await s.run(30, () => 17);
+    handle.onAction?.("set_mode", { mode: "frost" });
+    await s.run(60, (m) => 17 - m * 0.0084); // cools to 16.5
+    handle.onAction?.("set_mode", { mode: "auto" });
+    await s.run(150, (m) => 16.5 + m * 0.0135); // +0.8 °C/h
+    expect(raised(s.alarms)).toHaveLength(0);
+    handle.stop();
+  });
+
+  it("does not watch in forced comfort, where the window heuristic is off", async () => {
+    const s = scene({}, 15);
+    const handle = s.start();
+    handle.onAction?.("set_mode", { mode: "comfort" });
+    await s.run(300);
+    expect(raised(s.alarms)).toHaveLength(0);
     handle.stop();
   });
 
@@ -368,6 +395,16 @@ describe("rule B: slow open window", () => {
     handle.stop();
   });
 
+  it("never cuts in the cap mode, where the guest's remote decides", async () => {
+    const s = scene({ source: "cap", maxTemp: 24, faultAfter: 0 }, 23);
+    s.h1.dataBindings[0].value = "ON";
+    const handle = s.start();
+    await s.run(80, (m) => 23 - m * 0.02); // 1.2 °C/h, the towel radiator switched off
+    expect(s.logs.some((l) => l.message.startsWith("Chute lente"))).toBe(false);
+    expect(on(s.h1)).toBe(true);
+    handle.stop();
+  });
+
   it("does not cut while the recipe holds the heat off", async () => {
     const s = scene({ faultAfter: 0 }, 22); // target 20: no heat wanted
     const handle = s.start();
@@ -424,9 +461,18 @@ describe("validate (spec 004 slots)", () => {
     expect(v({ faultRise: 0.05 })).toThrow(/gain/);
     expect(v({ faultRise: 2.5 })).toThrow(/gain/);
   });
-  it("refuses a slow drop not above the fast one", () => {
-    expect(v({ slowDropDelta: 0.6 })).toThrow(/slow drop/);
+  it("refuses a slow drop under the fast one", () => {
     expect(v({ slowDropDelta: 0.5 })).toThrow(/slow drop/);
+    expect(v({ slowDropDelta: 0.6 })).not.toThrow();
+  });
+  it("still starts an older instance whose fast settings clash with the slow defaults", () => {
+    expect(v({ dropDelta: 1.5 })).not.toThrow();
+    expect(v({ dropWindow: "60m" })).not.toThrow();
+  });
+  it("only checks the slow pair where the drop heuristic runs", () => {
+    expect(v({ dropDetection: false, slowDropDelta: 0.3 })).not.toThrow();
+    expect(v({ windowSensors: ["w1"], slowDropDelta: 0.3 })).not.toThrow();
+    expect(v({ dropDelta: 1.5, slowDropDelta: 1 })).toThrow(/slow drop/);
   });
   it("refuses a slow window not longer than the fast one", () =>
     expect(v({ slowDropWindow: "10m" })).toThrow(/window must be longer/));

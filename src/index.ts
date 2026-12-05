@@ -293,6 +293,9 @@ const FAULT_HISTORY_MARGIN_MS = 10 * 60_000;
 /** One history point per this much time at most: sensors may report every few seconds. */
 const FAULT_SAMPLE_GAP_MS = 15_000;
 
+/** More than this between two rule-A ticks means some ticks skipped the watch. */
+const FAULT_TICK_GAP_MS = 3 * TICK_MS;
+
 /** Share of the slow window the samples must span before a slow drop is
  *  believed. Samples are cleared on every re-arm, and a count alone would let
  *  three fresh readings pass for an hour of history. */
@@ -1071,15 +1074,25 @@ export function createRecipe(): RecipeDefinition {
       }
       const faultRise = toNumber(params.faultRise) ?? 0.3;
       if (faultRise < 0.1 || faultRise > 2) throw new Error("The minimum gain must be between 0.1 and 2 °C");
-      const dropDeltaV = Math.max(0.2, toNumber(params.dropDelta) ?? 0.6);
+      // The slow pair is only checked where the drop heuristic runs, and only
+      // when the instance set it itself: an older instance with a wide
+      // `dropDelta` or `dropWindow` must keep starting after the update — the
+      // runtime simply leaves the slow detector off when the defaults clash.
+      const isSet = (v: unknown): boolean => v !== undefined && v !== null && v !== "";
+      const dropOn =
+        toBoolean(params.dropDetection, true) &&
+        normalizeIds(params.windowSensors).length === 0;
       const slowDelta = toNumber(params.slowDropDelta) ?? 1;
-      if (slowDelta !== 0 && slowDelta <= dropDeltaV) {
-        throw new Error(`The slow drop (${slowDelta} °C) must be larger than the fast one (${dropDeltaV} °C), or 0 to switch it off`);
-      }
-      const slowWindow = ctx.helpers.parseDuration(params.slowDropWindow ?? "60m");
-      const fastWindow = ctx.helpers.parseDuration(params.dropWindow ?? "10m");
-      if (slowDelta !== 0 && slowWindow <= fastWindow) {
-        throw new Error("The slow drop window must be longer than the fast one");
+      if (dropOn && slowDelta !== 0 && (isSet(params.slowDropDelta) || isSet(params.slowDropWindow))) {
+        const dropDeltaV = Math.max(0.2, toNumber(params.dropDelta) ?? 0.6);
+        if (slowDelta < dropDeltaV) {
+          throw new Error(`The slow drop (${slowDelta} °C) must not be under the fast one (${dropDeltaV} °C), or 0 to switch it off`);
+        }
+        const slowWindow = ctx.helpers.parseDuration(params.slowDropWindow ?? "60m");
+        const fastWindow = ctx.helpers.parseDuration(params.dropWindow ?? "10m");
+        if (slowWindow <= fastWindow) {
+          throw new Error("The slow drop window must be longer than the fast one");
+        }
       }
 
       const source = readSource(params.source);
@@ -1170,7 +1183,9 @@ export function createRecipe(): RecipeDefinition {
       // than the fast one would only repeat the fast detector.
       const slowDropDelta = Math.max(0, toNumber(params.slowDropDelta) ?? 1);
       const slowDropWindowMs = duration(params.slowDropWindow, "60m");
-      const slowEnabled = slowDropDelta > 0 && slowDropWindowMs > dropWindowMs;
+      // Defaults that clash with an older instance's wide fast settings switch
+      // the slow detector off rather than refusing to start (see validate).
+      const slowEnabled = slowDropDelta > 0 && slowDropDelta >= dropDelta && slowDropWindowMs > dropWindowMs;
       // Heater with no effect: 0 switches it off.
       const faultAfterMs = toNumber(params.faultAfter) === 0 ? 0 : duration(params.faultAfter, "2h");
       const faultRise = Math.max(0.1, toNumber(params.faultRise) ?? 0.3);
@@ -1278,6 +1293,7 @@ export function createRecipe(): RecipeDefinition {
       /** Start of the current run of "recipe wants heat, relays on, nothing in
        *  the way"; null as soon as any of those fails. */
       let faultSince: number | null = null;
+      let faultTickAt: number | null = null;
       const warned = new Set<string>();
       const published = new Map<string, unknown>();
       let contactOpenSince: number | null = null;
@@ -1474,7 +1490,7 @@ export function createRecipe(): RecipeDefinition {
         // ten minutes. Only while the relays are on and heat is wanted — the
         // caller's `suspended` covers the recipe's own cuts, this adds the
         // relays — or the room is cooling for reasons that are not a window.
-        if (slowEnabled && relaysOn()) {
+        if (slowEnabled && driven && relaysOn()) {
           const slow = samples.filter((s) => s.t >= now - slowDropWindowMs);
           // The samples must really span the window, not merely number three.
           if (
@@ -1521,7 +1537,18 @@ export function createRecipe(): RecipeDefinition {
        * hand-back, by hand or by the mute-sensor fail-open prove nothing about
        * the radiator.
        */
+      /** Forget the current run and its readings: what follows a gap is a new run. */
+      function breakFaultRun(): void {
+        faultSince = null;
+        faultHistory.length = 0;
+      }
+
       function watchFault(now: number, temp: number | null, target: number, wanted: boolean, prevHeating: boolean, windowOpen: boolean): void {
+        // Ticks that never reached here (pause, frost, unreadable stays) are a
+        // gap: heating on both sides of it is not one unbroken run.
+        const gap = faultTickAt !== null && now - faultTickAt > FAULT_TICK_GAP_MS;
+        faultTickAt = now;
+        if (gap) breakFaultRun();
         if (temp === null) {
           faultSince = null;
           return;
@@ -1539,8 +1566,10 @@ export function createRecipe(): RecipeDefinition {
           return;
         }
 
-        if (faultAfterMs <= 0 || !driven || mode === "frost" || mode === "off") {
-          faultSince = null;
+        // `auto` only: forced comfort suspends the window heuristic, so a
+        // window left open there would read as a dead radiator.
+        if (faultAfterMs <= 0 || !driven || mode !== "auto") {
+          breakFaultRun();
           return;
         }
 
@@ -2301,6 +2330,7 @@ export function createRecipe(): RecipeDefinition {
           const previous = mode;
           mode = next;
           publish("mode", mode);
+          breakFaultRun();
 
           // Leaving frost hands the heaters back: the place is about to be
           // occupied again, and a guest arriving to dead radiators is exactly
