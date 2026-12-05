@@ -39,8 +39,26 @@
  *     `windowCutMax` at the latest — a heuristic must never be able to leave a
  *     room cold indefinitely.
  *
+ *     A second, slower reading catches a tilted window that never drops fast:
+ *     `slowDropDelta` lost within `slowDropWindow` (1 °C in 1 h) while the
+ *     relays are on and the recipe wants heat. Same cut, same end rules.
+ *
  * The heuristic is disabled as soon as `windowSensors` is filled in: contacts
  * say the truth, and running a guess alongside them only adds false positives.
+ *
+ * ── Heater with no effect ─────────────────────────────────────────────────
+ *
+ * Driven modes only, in `auto`. When the recipe has wanted heat with the relays
+ * on for `faultAfter`, with no window cut and a live sensor, and the room is
+ * still over 0.5 °C under target yet gained less than `faultRise`, the radiator
+ * is doing nothing (off at its own switch, thermostat set too low, window left
+ * open). The recipe raises an alarm and KEEPS heating. Only the recipe's own
+ * wish counts: relays left on by a hand-back or by hand prove nothing. The
+ * alarm resolves when the room comes within 0.3 °C of target while heating,
+ * never on a mere rise (the sun lifts a room with a dead radiator) nor on the
+ * heating stopping (it would flap every night). It is persisted, and stays
+ * raised if the instance goes to frost/off meanwhile: only reaching the target
+ * resolves it.
  *
  * ── Manual overrides ──────────────────────────────────────────────────────
  *
@@ -180,6 +198,8 @@ interface RecipeStateStore {
 interface RecipeContext {
   eventBus: {
     onType(type: string, handler: (event: Record<string, unknown>) => void): () => void;
+    /** Absent on older cores: every call is guarded. */
+    emit?(event: Record<string, unknown>): void;
   };
   equipmentManager: {
     getById(id: string): { id: string; name: string } | null;
@@ -258,6 +278,25 @@ const DROP_REARM_MS = 15 * 60_000;
 
 /** A drop is only believable with a few samples behind it. */
 const DROP_MIN_SAMPLES = 3;
+
+/** Where the heater-fault alarm clears: close enough to the target to say the
+ *  radiator works, with the same 0.3 margin the heating itself uses. */
+const FAULT_CLEAR_C = 0.3;
+
+/** A room less than this under target is nearly there: no alarm worth raising. */
+const FAULT_NEAR_C = 0.5;
+
+/** Temperature history kept beyond `faultAfter`, so the sample "faultAfter ago"
+ *  is always there to compare with. */
+const FAULT_HISTORY_MARGIN_MS = 10 * 60_000;
+
+/** One history point per this much time at most: sensors may report every few seconds. */
+const FAULT_SAMPLE_GAP_MS = 15_000;
+
+/** Share of the slow window the samples must span before a slow drop is
+ *  believed. Samples are cleared on every re-arm, and a count alone would let
+ *  three fresh readings pass for an hour of history. */
+const SLOW_DROP_COVER = 0.8;
 
 const HEATER_TYPES = ["switch", "heater"];
 const SENSOR_TYPES = ["sensor", "thermostat", "weather"];
@@ -428,6 +467,20 @@ function messageOf(err: unknown): string {
 
 function round1(value: number): string {
   return (Math.round(value * 10) / 10).toFixed(1);
+}
+
+/** French decimal comma, for messages shown to people. */
+function fr1(value: number): string {
+  return round1(value).replace(".", ",");
+}
+
+/** "2 h", "1 h 30", "45 min": the spans quoted in the alerts. */
+function spanText(ms: number): string {
+  const minutes = Math.round(ms / 60_000);
+  if (minutes < 60) return `${minutes} min`;
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return m === 0 ? `${h} h` : `${h} h ${String(m).padStart(2, "0")}`;
 }
 
 // ============================================================
@@ -798,6 +851,46 @@ function buildSlots(): RecipeSlotDef[] {
     },
 
     {
+      id: "slowDropDelta",
+      name: "Slow drop of",
+      description: "Reads as ajar window (°C), 0 = off",
+      type: "number",
+      required: false,
+      defaultValue: 1,
+      constraints: { min: 0, max: 5 },
+      group: "window",
+    },
+    {
+      id: "slowDropWindow",
+      name: "Slow drop within",
+      description: "Observation window",
+      type: "duration",
+      required: false,
+      defaultValue: "60m",
+      group: "window",
+    },
+
+    {
+      id: "faultAfter",
+      name: "No effect after",
+      description: "Alert if heating gets nowhere, 0 = off",
+      type: "duration",
+      required: false,
+      defaultValue: "2h",
+      group: "fault",
+    },
+    {
+      id: "faultRise",
+      name: "Minimum gain",
+      description: "Over that time (°C)",
+      type: "number",
+      required: false,
+      defaultValue: 0.3,
+      constraints: { min: 0.1, max: 2 },
+      group: "fault",
+    },
+
+    {
       id: "tempKey",
       name: "Temp. reading",
       description: "Empty = found alone",
@@ -836,6 +929,7 @@ const FR: RecipeLangPack = {
     cap: "Plafond",
     frost: "Absence / hors-gel",
     window: "Fenêtre ouverte",
+    fault: "Radiateur sans effet",
     advanced: "Avancé",
   },
   slots: {
@@ -886,6 +980,10 @@ const FR: RecipeLangPack = {
     dropDetection: { name: "Détection par chute", description: "Ignorée si contacts renseignés" },
     dropDelta: { name: "Chute de", description: "Vaut fenêtre ouverte (°C)" },
     dropWindow: { name: "Chute en", description: "Fenêtre d'observation" },
+    slowDropDelta: { name: "Chute lente de", description: "Vaut fenêtre entrouverte (°C), 0 = off" },
+    slowDropWindow: { name: "Chute lente en", description: "Fenêtre d'observation" },
+    faultAfter: { name: "Sans effet après", description: "Alerte si le radiateur chauffe sans résultat, 0 = off" },
+    faultRise: { name: "Gain minimum", description: "Sur cette durée (°C)" },
     tempKey: { name: "Donnée température", description: "Vide = trouvée seule" },
     tempMaxAge: { name: "Mesure valable", description: "Au-delà = sonde muette" },
   },
@@ -961,6 +1059,27 @@ export function createRecipe(): RecipeDefinition {
         throw new Error(
           `The frost band (${frostTemp} + ${frostBand} °C) must stay below the cap (${maxTemp} - ${hysteresis} °C)`,
         );
+      }
+
+      // Duration slots: 0 switches the rule off, so it must not hit parseDuration's positivity.
+      const spanOf = (value: unknown, fallback: string): number =>
+        toNumber(value) === 0 ? 0 : ctx.helpers.parseDuration(value ?? fallback);
+
+      const faultAfter = spanOf(params.faultAfter, "2h");
+      if (faultAfter !== 0 && faultAfter < 30 * 60_000) {
+        throw new Error("The no-effect delay must be at least 30 minutes (or 0 to switch the alert off)");
+      }
+      const faultRise = toNumber(params.faultRise) ?? 0.3;
+      if (faultRise < 0.1 || faultRise > 2) throw new Error("The minimum gain must be between 0.1 and 2 °C");
+      const dropDeltaV = Math.max(0.2, toNumber(params.dropDelta) ?? 0.6);
+      const slowDelta = toNumber(params.slowDropDelta) ?? 1;
+      if (slowDelta !== 0 && slowDelta <= dropDeltaV) {
+        throw new Error(`The slow drop (${slowDelta} °C) must be larger than the fast one (${dropDeltaV} °C), or 0 to switch it off`);
+      }
+      const slowWindow = ctx.helpers.parseDuration(params.slowDropWindow ?? "60m");
+      const fastWindow = ctx.helpers.parseDuration(params.dropWindow ?? "10m");
+      if (slowDelta !== 0 && slowWindow <= fastWindow) {
+        throw new Error("The slow drop window must be longer than the fast one");
       }
 
       const source = readSource(params.source);
@@ -1047,6 +1166,14 @@ export function createRecipe(): RecipeDefinition {
       const dropWindowMs = duration(params.dropWindow, "10m");
       const tempMaxAgeMs = duration(params.tempMaxAge, "1h");
       const dropDelta = Math.max(0.2, toNumber(params.dropDelta) ?? 0.6);
+      // Slow window (a tilted window): 0 switches it off. A window not longer
+      // than the fast one would only repeat the fast detector.
+      const slowDropDelta = Math.max(0, toNumber(params.slowDropDelta) ?? 1);
+      const slowDropWindowMs = duration(params.slowDropWindow, "60m");
+      const slowEnabled = slowDropDelta > 0 && slowDropWindowMs > dropWindowMs;
+      // Heater with no effect: 0 switches it off.
+      const faultAfterMs = toNumber(params.faultAfter) === 0 ? 0 : duration(params.faultAfter, "2h");
+      const faultRise = Math.max(0.1, toNumber(params.faultRise) ?? 0.3);
       // Contacts and a guess do not belong on the same window. Once contacts
       // are configured they are the only source, false positives included.
       const dropEnabled = toBoolean(params.dropDetection, true) && windowIds.length === 0;
@@ -1126,6 +1253,15 @@ export function createRecipe(): RecipeDefinition {
         : [];
       let heating = ctx.state.get("heating") === true;
       let coasting = false;
+      /** The raised "heater with no effect" alarm; persisted so a restart neither
+       *  forgets it nor raises it twice. `min` is the lowest room reading since. */
+      let fault: { raisedAt: number; min: number } | null = null;
+      {
+        const f = ctx.state.get("fault") as { raisedAt?: unknown; min?: unknown } | null;
+        if (f && typeof f.raisedAt === "number") {
+          fault = { raisedAt: f.raisedAt, min: typeof f.min === "number" ? f.min : 0 };
+        }
+      }
 
       // ── Volatile state ────────────────────────────────────
 
@@ -1136,6 +1272,12 @@ export function createRecipe(): RecipeDefinition {
        *  the previous target's grace. */
       const drive = new Map<string, { target: "on" | "off"; reached: boolean; lastSentAt: number }>();
       const samples: Array<{ t: number; v: number }> = [];
+      /** Room readings for the no-effect watch, separate from `samples` which
+       *  the window heuristic clears at will. */
+      const faultHistory: Array<{ t: number; v: number }> = [];
+      /** Start of the current run of "recipe wants heat, relays on, nothing in
+       *  the way"; null as soon as any of those fails. */
+      let faultSince: number | null = null;
       const warned = new Set<string>();
       const published = new Map<string, unknown>();
       let contactOpenSince: number | null = null;
@@ -1262,7 +1404,7 @@ export function createRecipe(): RecipeDefinition {
       function recordSample(now: number, temp: number | null): void {
         if (temp === null) return;
         samples.push({ t: now, v: temp });
-        const keepFrom = now - dropWindowMs * 2;
+        const keepFrom = now - Math.max(dropWindowMs, slowEnabled ? slowDropWindowMs : 0) * 2;
         while (samples.length > 0 && samples[0].t < keepFrom) samples.shift();
       }
 
@@ -1316,16 +1458,125 @@ export function createRecipe(): RecipeDefinition {
 
         if (now < dropRearmAt) return false;
         const inWindow = samples.filter((s) => s.t >= now - dropWindowMs);
-        if (inWindow.length < DROP_MIN_SAMPLES) return false;
-        const peak = Math.max(...inWindow.map((s) => s.v));
-        if (peak - temp < dropDelta) return false;
+        if (inWindow.length >= DROP_MIN_SAMPLES) {
+          const peak = Math.max(...inWindow.map((s) => s.v));
+          if (peak - temp >= dropDelta) {
+            dropCutAt = now;
+            dropMin = temp;
+            ctx.log(
+              `Chute de ${round1(peak - temp)} °C en moins de ${ctx.helpers.formatDuration(dropWindowMs)} — fenêtre probablement ouverte, chauffage coupé`,
+            );
+            return true;
+          }
+        }
 
-        dropCutAt = now;
-        dropMin = temp;
-        ctx.log(
-          `Chute de ${round1(peak - temp)} °C en moins de ${ctx.helpers.formatDuration(dropWindowMs)} — fenêtre probablement ouverte, chauffage coupé`,
-        );
-        return true;
+        // Slow drop: a tilted window cools a room by an hour's worth, never in
+        // ten minutes. Only while the relays are on and heat is wanted — the
+        // caller's `suspended` covers the recipe's own cuts, this adds the
+        // relays — or the room is cooling for reasons that are not a window.
+        if (slowEnabled && relaysOn()) {
+          const slow = samples.filter((s) => s.t >= now - slowDropWindowMs);
+          // The samples must really span the window, not merely number three.
+          if (
+            slow.length >= DROP_MIN_SAMPLES &&
+            now - slow[0].t >= slowDropWindowMs * SLOW_DROP_COVER
+          ) {
+            const peak = Math.max(...slow.map((s) => s.v));
+            if (peak - temp >= slowDropDelta) {
+              dropCutAt = now;
+              dropMin = temp;
+              ctx.log(
+                `Chute lente de ${fr1(peak - temp)} °C en ${spanText(slowDropWindowMs)} — fenêtre probablement entrouverte, chauffage coupé`,
+              );
+              return true;
+            }
+          }
+        }
+        return false;
+      }
+
+      /** No heater reported off. A relay that reports nothing counts as on:
+       *  the recipe cannot tell, and was ordering it on anyway. */
+      function relaysOn(): boolean {
+        return heaterIds.every((id) => readRelayState(eqOf(id)) !== false);
+      }
+
+      // ── Heater with no effect ─────────────────────────────
+
+      const alarmId = `heater-cap:fault:${zoneId}:${sensorId}`;
+      function alarmSource(): string {
+        return (zoneId && ctx.zoneManager.getById(zoneId)?.name) || "Chauffage intelligent";
+      }
+      function emitAlarm(event: Record<string, unknown>): void {
+        try {
+          ctx.eventBus.emit?.({ ...event, alarmId, source: alarmSource(), zoneId: zoneId || null });
+        } catch {
+          /* an alarm must never break the regulation */
+        }
+      }
+
+      /**
+       * `wanted` is the recipe's own wish to heat this tick (after window,
+       * coast, sun and mute), never a relay merely seen on: relays left on by a
+       * hand-back, by hand or by the mute-sensor fail-open prove nothing about
+       * the radiator.
+       */
+      function watchFault(now: number, temp: number | null, target: number, wanted: boolean, prevHeating: boolean, windowOpen: boolean): void {
+        if (temp === null) {
+          faultSince = null;
+          return;
+        }
+
+        if (fault !== null) {
+          fault.min = Math.min(fault.min, temp);
+          save("fault", fault);
+          if ((wanted || prevHeating) && temp >= target - FAULT_CLEAR_C) {
+            ctx.log(`Radiateur de nouveau efficace : ${fr1(temp)} °C atteints`);
+            emitAlarm({ type: "system.alarm.resolved", message: `Consigne atteinte (${fr1(temp)} °C)` });
+            fault = null;
+            save("fault", null);
+          }
+          return;
+        }
+
+        if (faultAfterMs <= 0 || !driven || mode === "frost" || mode === "off") {
+          faultSince = null;
+          return;
+        }
+
+        const last = faultHistory[faultHistory.length - 1];
+        if (!last || now - last.t >= FAULT_SAMPLE_GAP_MS) faultHistory.push({ t: now, v: temp });
+        const keepFrom = now - faultAfterMs - FAULT_HISTORY_MARGIN_MS;
+        while (faultHistory.length > 0 && faultHistory[0].t < keepFrom) faultHistory.shift();
+
+        // Any interruption restarts the window: it must be one unbroken run.
+        if (!wanted || windowOpen || !relaysOn()) {
+          faultSince = null;
+          return;
+        }
+        if (faultSince === null) {
+          faultSince = now;
+          // The run's first reading is what a later `faultAfter` is measured against.
+          if (faultHistory[faultHistory.length - 1]?.t !== now) faultHistory.push({ t: now, v: temp });
+          return;
+        }
+        if (now - faultSince < faultAfterMs) return;
+        if (temp >= target - FAULT_NEAR_C) return;
+
+        // Compare with the reading from `faultAfter` ago, within this run.
+        let past: { t: number; v: number } | null = null;
+        for (const p of faultHistory) {
+          if (p.t < faultSince) continue;
+          if (p.t > now - faultAfterMs) break;
+          past = p;
+        }
+        if (!past || temp - past.v >= faultRise) return;
+
+        fault = { raisedAt: now, min: temp };
+        save("fault", fault);
+        const message = `Radiateur sans effet : chauffe depuis ${spanText(faultAfterMs)}, ${fr1(past.v)} → ${fr1(temp)} °C — radiateur arrêté, thermostat trop bas ou fenêtre ouverte ?`;
+        ctx.log(message, "warn");
+        emitAlarm({ type: "system.alarm.raised", level: "warning", message });
       }
 
       // ── Orders ────────────────────────────────────────────
@@ -1875,18 +2126,23 @@ export function createRecipe(): RecipeDefinition {
           why = "window";
         }
 
+        const prevHeating = heating;
         if (want !== heating) {
           heating = want;
           save("heating", heating);
         }
         for (const id of heaterIds) await applyTarget(id, want ? "on" : "off", now);
         persist();
+        // "mute" fails open: the relays are on, but not because the recipe judged the room cold.
+        watchFault(now, temp, target, want && why !== "mute" && why !== "coast" && why !== "sun", prevHeating, windowOpen);
 
         feedLearning(now, temp, out, windowOpen);
 
         publish("target", target);
-        publish("status", why || (want ? "heating" : "idle"));
-        const base = summaryFor(verdict, target, why, stay);
+        // A raised fault overrides heating/idle, never a window cut or a sensor fault.
+        const faulty = fault !== null && !why;
+        publish("status", faulty ? "fault" : why || (want ? "heating" : "idle"));
+        const base = (faulty ? "Radiateur sans effet — " : "") + summaryFor(verdict, target, why, stay);
         const dueShown = preheatDueAt !== null && preheatDueAt > now && !preheat && !why;
         const waitingArrival = source === "stays" && verdict.level === "away" && !!stay?.arrival && stay.arrival > now;
         publish("summary", dueShown ? preheatSummary(preheatDueAt!, now, base, waitingArrival ? stay!.arrival! : null) : base);
@@ -1982,7 +2238,8 @@ export function createRecipe(): RecipeDefinition {
       const detection = windowIds.length
         ? `${windowIds.length} contact(s) d'ouverture`
         : dropEnabled
-          ? `chute de ${dropDelta} °C en ${ctx.helpers.formatDuration(dropWindowMs)}`
+          ? `chute de ${dropDelta} °C en ${ctx.helpers.formatDuration(dropWindowMs)}` +
+            (slowEnabled ? `, chute lente de ${slowDropDelta} °C en ${ctx.helpers.formatDuration(slowDropWindowMs)}` : "")
           : "aucune";
       if (driven) {
         const what =
