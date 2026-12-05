@@ -40,21 +40,36 @@ avec la source Séjours »).
 
 ## Rules
 
-1. **Pre-heat that had to heat.** A pre-heat counts when it starts with the room **below** its target
-   (`temp < rise.target`). A pre-heat started with `need = 0` — the room already warm, which today
-   happens every summer arrival and every summer morning — does not. The first counting pre-heat whose
-   `until` falls in the current stay, or before its arrival by at most `MAX_PREHEAT_MS`, sets
-   `guestOpen = { arrival, departure }` (persisted). From then until `departure`, `preheated = true`.
-   It is cleared when the stays equipment reads another stay or no stay.
+1. **The house had to heat.** The opening is set when the recipe **closed a relay to heat** (its own
+   order, not a manual press inside `manualGrace`, not the radiators handed back to their thermostat)
+   at any time in `[arrival − 48 h, departure)` of the current stay. A pre-heat that starts with the
+   room above its relay threshold (`temp ≥ target − hysteresis`) — every summer arrival, every warm
+   mid-season morning — closes no relay and opens nothing (review of 2026-12-05: a bare `temp <
+   target` test opened control in May at 19.9 °C for a 20 °C target). The 48 h look-back is Adrien's
+   decision of 2026-12-05: back-to-back winter stays, where the previous guest left the rooms warm and
+   the arrival pre-heat has nothing to do, still open at arrival. The recipe keeps `lastHeatedAt`
+   (persisted) and sets `guestOpen = { arrival, departure }` when `lastHeatedAt` falls in that window.
+   From then until `departure`, `preheated = true`. Cleared when the stays equipment reads another
+   stay or no stay.
 2. **The guest's wish** is the device's `guestMode` (`comfort` | `frost`) and `guestSetpoint`, honoured
    only when **all** hold — code, not settings:
-   - the stays equipment reads `occupied` and `guestOpen` is set for this stay;
+   - the stays equipment reads `occupied`;
    - `guestStay` (stamped by the plugin, the arrival of the stay the order was given in) equals the
-     current stay's arrival — a wish from the previous guest is never applied;
+     current stay's arrival, parsed with `readStay`'s own date parser — a wish from the previous guest
+     is never applied;
+   - the thermostat's `propertyId` equals the property of the stays equipment (the plugin's « Séjours »
+     device exposes `propertyId`) — a miswired thermostat never carries another lodging's wish;
    - `mode === "auto"` (decision E).
+   This room's own `guestOpen` is **not** required for a wish: the opening is lodging-wide (gF rule 1),
+   and the only writer of a wish, `guest-home`, writes one only after checking that a thermostat of the
+   same property reads `preheated: true` (plugin spec 003, recipe rule 3). A room that did not have to
+   heat itself but whose lodging did therefore follows its guest's wish (review of 2026-12-05: per-room
+   opening here contradicted the lodging-wide acceptance upstream, the guest saw « ok » and nothing
+   happened).
    The setpoint is clamped to [17, 22] **and** to `maxTemp - hysteresis`; a non-number is ignored.
-3. **Targets while the guest drives** (rule 2 holds):
-   - no wish yet → `comfortTemp`, day and night (decision C);
+3. **Targets while the guest drives** (rule 2 holds, or `guestOpen` is set with no wish yet):
+   - no wish yet and this room's `guestOpen` set → `comfortTemp`, day and night (decision C); no wish
+     and no own opening → the plan, unchanged;
    - `comfort` → the clamped setpoint, day and night (decision B);
    - `frost` → `frostTemp`.
    Presence (`idleAfter`, motion) is not consulted (decision D); window cut-off, the fault detection
@@ -76,6 +91,8 @@ avec la source Séjours »).
 
 ## Worst case
 
+The stays themselves come from guestFlow (spec 001's accepted risk): a compromised guestFlow can
+invent or extend a winter stay, and this recipe will heat it as any stay. Within that,
 guestFlow fully compromised, or the device forged: during a stay in which this room had to be
 pre-heated, the room held at 22 °C (or under `maxTemp`) day and night, or at `frostTemp`. Never
 outside such a stay, never above `maxTemp`, never against the owner's pill.
@@ -83,9 +100,13 @@ outside such a stay, never above `maxTemp`, never against the owner's pill.
 ## Tests
 
 - Characterisation: no slot → 1.4.0 behaviour on the existing scenarios.
-- Rule 1: summer arrival (`need = 0`) → never `preheated`; winter arrival → `preheated` from the
-  pre-heat's start to departure; cancelled stay clears it; a morning rise during the stay that had to
-  heat opens it too.
+- Rule 1: summer arrival → never `preheated`; mid-season 19.9 °C for 20 °C (no relay closed) → never;
+  winter arrival with a relay closed → `preheated` until departure; back-to-back stays with the relay
+  closed 30 h before the arrival → open at arrival, 50 h before → not; manual press does not count;
+  cancelled stay clears it; a morning rise during the stay that closes a relay opens it too.
+- Rule 2: a wish on a room without its own opening is honoured; thermostat of another property ignored.
+- The maxTemp test must fail if the `temp >= maxTemp` cut is removed (review finding: the 1.5.0 draft
+  test passed through the hysteresis alone).
 - Rule 2: each failing condition ignores the wish (not occupied, not opened, stale `guestStay`, pill
   not `auto`); clamps 17 / 22 / `maxTemp`; non-number.
 - Rule 3: night with no wish holds `comfortTemp`; motion absent 3 h does not lower; open window still
