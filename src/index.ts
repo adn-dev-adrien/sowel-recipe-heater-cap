@@ -442,18 +442,20 @@ export function readMotion(eq: EquipmentLite | null): boolean | null {
   return isOnValue(b.value);
 }
 
+/** A stay date as the stays equipment publishes it, in epoch ms, or null. */
+export function parseStayDate(v: unknown): number | null {
+  if (typeof v !== "string" || v.trim() === "") return null;
+  // A bare date has no zone: Date.parse would read it as midnight UTC (01:00-02:00 here).
+  const bare = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v.trim());
+  const t = bare ? new Date(Number(bare[1]), Number(bare[2]) - 1, Number(bare[3])).getTime() : Date.parse(v);
+  return Number.isFinite(t) ? t : null;
+}
+
 /** The stays equipment published by the guestFlow plugin (or anything shaped like it). */
 export function readStay(eq: EquipmentLite | null): Stay | null {
   if (!eq) return null;
   const value = (alias: string): unknown => eq.dataBindings.find((b) => b.alias === alias)?.value;
-  const date = (alias: string): number | null => {
-    const v = value(alias);
-    if (typeof v !== "string" || v.trim() === "") return null;
-    // A bare date has no zone: Date.parse would read it as midnight UTC (01:00-02:00 here).
-    const bare = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v.trim());
-    const t = bare ? new Date(Number(bare[1]), Number(bare[2]) - 1, Number(bare[3])).getTime() : Date.parse(v);
-    return Number.isFinite(t) ? t : null;
-  };
+  const date = (alias: string): number | null => parseStayDate(value(alias));
   const occupied = value("occupied");
   // Nothing published yet (restart, plugin not connected): unknown, not "empty".
   if ([occupied, value("arrival"), value("departure")].every((x) => x === undefined || x === null)) return null;
@@ -475,6 +477,11 @@ function round1(value: number): string {
 /** French decimal comma, for messages shown to people. */
 function fr1(value: number): string {
   return round1(value).replace(".", ",");
+}
+
+/** A temperature as people say it: "21", "20,5". */
+function fr(value: number): string {
+  return String(Math.round(value * 10) / 10).replace(".", ",");
 }
 
 /** "2 h", "1 h 30", "45 min": the spans quoted in the alerts. */
@@ -616,6 +623,16 @@ function buildSlots(): RecipeSlotDef[] {
       type: "equipment",
       required: false,
       constraints: { crossZone: true },
+      hiddenWhen: { slot: "source", equals: ["cap", "schedule", "daynight"] },
+      group: "stays",
+    },
+    {
+      id: "guestThermostat",
+      name: "Guest thermostat",
+      description: "Lets the guest drive the room once a pre-heat had to heat (optional)",
+      type: "equipment",
+      required: false,
+      constraints: { equipmentType: ["sensor"], crossZone: true },
       hiddenWhen: { slot: "source", equals: ["cap", "schedule", "daynight"] },
       group: "stays",
     },
@@ -960,6 +977,10 @@ const FR: RecipeLangPack = {
     workEnd: { name: "Fin du travail", description: "Fin prévue de la journée" },
     coastFrom: { name: "Roue libre dès", description: "Arrêt anticipé possible à partir de" },
     stays: { name: "Séjours", description: "Équipement occupé / arrivée / départ" },
+    guestThermostat: {
+      name: "Thermostat voyageur",
+      description: "Laisse le voyageur piloter la pièce une fois qu'une préchauffe a dû chauffer (facultatif)",
+    },
     nightStart: { name: "Nuit à partir de", description: "Consigne de nuit dès" },
     nightEnd: { name: "Nuit jusqu'à", description: "Consigne de jour atteinte à" },
     coastMax: { name: "Roue libre au plus", description: "Avant une consigne plus basse" },
@@ -1096,6 +1117,18 @@ export function createRecipe(): RecipeDefinition {
       }
 
       const source = readSource(params.source);
+      const guestParam = String(params.guestThermostat ?? "");
+      if (guestParam) {
+        if (source !== "stays") throw new Error("Thermostat voyageur : seulement avec la source Séjours");
+        const guestEq = ctx.equipmentManager.getByIdWithDetails(guestParam);
+        if (
+          !guestEq ||
+          !guestEq.dataBindings.some((b) => b.alias === "guestMode") ||
+          !guestEq.orderBindings.some((b) => b.alias === "thermostat_status")
+        ) {
+          throw new Error("Pas un thermostat voyageur");
+        }
+      }
       if (source === "cap") return;
 
       const comfort = toNumber(params.comfortTemp) ?? 20;
@@ -1201,6 +1234,7 @@ export function createRecipe(): RecipeDefinition {
       const nightTemp = toNumber(params.nightTemp) ?? 17;
       const motionIds = normalizeIds(params.motionSensors);
       const staysId = String(params.stays ?? "");
+      const guestId = source === "stays" ? String(params.guestThermostat ?? "") : "";
       const outdoorId = String(params.outdoorSensor ?? "");
       const forecastId = String(params.forecast ?? "");
       const time = (value: unknown, fallback: string): number => parseTime(value ?? fallback) ?? parseTime(fallback)!;
@@ -1262,6 +1296,22 @@ export function createRecipe(): RecipeDefinition {
           preheat = { until: p.until, target: p.target, startedAt: p.startedAt };
         }
       }
+      /** Spec 005: the stay a pre-heat had to heat for — the guest may drive the room until it ends. */
+      let guestOpen: { arrival: number; departure: number } | null = null;
+      {
+        const g = ctx.state.get("guestOpen") as { arrival?: unknown; departure?: unknown } | null;
+        if (g && typeof g.arrival === "number" && typeof g.departure === "number") {
+          guestOpen = { arrival: g.arrival, departure: g.departure };
+        }
+      }
+      let lastHeatedAt: number | null =
+        typeof ctx.state.get("lastHeatedAt") === "number" ? (ctx.state.get("lastHeatedAt") as number) : null;
+      let onOrders = 0;
+      let guestStatusJson = "";
+      let guestStatusAt = 0;
+      let guestWishLogged = "";
+      let guestIgnoredLogged = false;
+      let guestNow: { target: number; text: string } | null = null;
       let lastPreheatStart = typeof ctx.state.get("lastPreheatStart") === "number" ? (ctx.state.get("lastPreheatStart") as number) : null;
       let snapshots: DaySnapshot[] = Array.isArray(ctx.state.get("forecastSnapshots"))
         ? (ctx.state.get("forecastSnapshots") as DaySnapshot[])
@@ -1647,6 +1697,7 @@ export function createRecipe(): RecipeDefinition {
           if (d && d.target === target) d.lastSentAt = at;
           else drive.set(id, { target, reached: false, lastSentAt: at });
           commanded.set(id, target);
+          if (target === "on") onOrders++;
           return true;
         } catch (err: unknown) {
           ctx.log(
@@ -2021,6 +2072,7 @@ export function createRecipe(): RecipeDefinition {
         if (mode === "comfort") return `Confort forcé ${comfortTemp} °C jusqu'à minuit`;
         if (why === "window") return "Fenêtre ouverte — chauffage coupé";
         if (why === "mute") return "Sonde muette — radiateurs rendus";
+        if (guestNow) return guestNow.text;
         if (preheat) return `Préchauffe → ${preheat.target} °C à ${hm(preheat.until)}`;
         if (why === "coast") return "Roue libre — l'inertie suffit";
         if (why === "sun") return "Soleil prévu — radiateurs en attente";
@@ -2046,6 +2098,125 @@ export function createRecipe(): RecipeDefinition {
         return `Absent — ${target} °C`;
       }
 
+      // ── Guest thermostat (spec 005) ───────────────────────
+
+      /** The bounds a guest's setpoint can never leave, whatever the device says. */
+      const GUEST_MIN_C = 17;
+      const GUEST_MAX_C = 22;
+      const GUEST_STATUS_EVERY_MS = 60_000;
+      const GUEST_LOOKBACK_MS = 48 * 3_600_000;
+
+      function dateLabel(t: number): string {
+        return `${new Date(t).toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit" })} ${hm(t)}`;
+      }
+
+      /** Closes the opening when its stay is over or replaced. An unreadable stay is unknown, not another one. */
+      function guestRefresh(now: number, stay: Stay | null): void {
+        if (!guestId) return;
+        guestOpenFromHeat(now, stay);
+        if (!guestOpen) return;
+        let text: string | null = null;
+        if (now >= guestOpen.departure) text = "Départ : fin du pilotage voyageur";
+        else if (stay !== null && stay.arrival !== guestOpen.arrival) text = "Séjour modifié : fin du pilotage voyageur";
+        if (text === null) {
+          if (stay !== null && stay.departure !== null && stay.departure !== guestOpen.departure) {
+            guestOpen = { arrival: guestOpen.arrival, departure: stay.departure };
+            save("guestOpen", guestOpen);
+          }
+          return;
+        }
+        guestOpen = null;
+        guestWishLogged = "";
+        guestIgnoredLogged = false;
+        save("guestOpen", null);
+        ctx.log(text);
+      }
+
+      /** The guest's wish, or null when there is none or it was given in another stay. */
+      function guestWish(stay: Stay): { kind: "comfort"; setpoint: number } | { kind: "frost" } | null {
+        const eq = eqOf(guestId);
+        if (!eq) return null;
+        const value = (alias: string): unknown => eq.dataBindings.find((b) => b.alias === alias)?.value;
+        const stamp = parseStayDate(value("guestStay"));
+        if (stamp === null || stay.arrival === null || stamp !== stay.arrival) return null;
+        const own = toNumber(value("propertyId"));
+        const lodging = toNumber(eqOf(staysId)?.dataBindings.find((b) => b.alias === "propertyId")?.value);
+        if (own === null || lodging === null || own !== lodging) return null;
+        const wish = value("guestMode");
+        if (wish === "frost") return { kind: "frost" };
+        if (wish !== "comfort") return null;
+        const asked = toNumber(value("guestSetpoint"));
+        const setpoint = Math.min(Math.max(asked ?? comfortTemp, GUEST_MIN_C), GUEST_MAX_C, maxTemp - hysteresis);
+        return { kind: "comfort", setpoint };
+      }
+
+      /** What the guest drives right now, or null when the plan owns the room. */
+      function guestDrive(now: number, stay: Stay | null): { target: number; text: string } | null {
+        if (!guestId || !stay || mode !== "auto" || !stay.occupied) return null;
+        if (stay.departure !== null && now >= stay.departure) return null;
+        const wish = guestWish(stay);
+        const ownOpen =
+          guestOpen !== null && now < guestOpen.departure && stay.arrival === guestOpen.arrival;
+        if (!wish && !ownOpen) return null;
+        const key = wish ? (wish.kind === "comfort" ? `comfort:${wish.setpoint}` : "frost") : "none";
+        if (key !== guestWishLogged) {
+          guestWishLogged = key;
+          if (wish) ctx.log(wish.kind === "comfort" ? `Voyageur : consigne ${fr(wish.setpoint)} °C` : "Voyageur : hors gel");
+        }
+        if (wish === null) return { target: comfortTemp, text: `Voyageur : confort ${fr(comfortTemp)} °C` };
+        if (wish.kind === "frost") return { target: frostTemp, text: "Voyageur : hors gel" };
+        return { target: wish.setpoint, text: `Voyageur : ${fr(wish.setpoint)} °C` };
+      }
+
+      /** A wish the owner's pill overrides is said once, so a guest's silence has an explanation. */
+      function guestNoteIgnored(stay: Stay | null): void {
+        if (!guestId || stay === null) return;
+        if (mode === "auto" || !stay.occupied || guestWish(stay) === null) {
+          if (mode === "auto") guestIgnoredLogged = false;
+          return;
+        }
+        if (guestIgnoredLogged) return;
+        guestIgnoredLogged = true;
+        ctx.log(`Souhait voyageur ignoré : mode ${mode === "off" ? "Pause" : mode === "frost" ? "Absent" : "Confort"}`);
+      }
+
+      /** The house had to heat: a relay the recipe closed itself, within 48 h before the stay or during it. */
+      function guestOpenFromHeat(now: number, stay: Stay | null): void {
+        if (!guestId || guestOpen || lastHeatedAt === null || !stay) return;
+        if (stay.arrival === null || stay.departure === null || now >= stay.departure) return;
+        if (lastHeatedAt < stay.arrival - GUEST_LOOKBACK_MS || lastHeatedAt >= stay.departure) return;
+        guestOpen = { arrival: stay.arrival, departure: stay.departure };
+        save("guestOpen", guestOpen);
+        ctx.log(`Chauffe constatée : pilotage voyageur ouvert jusqu'au ${dateLabel(stay.departure)}`);
+      }
+
+      /** Tells the guest thermostat what the room does: on change only, at most once a minute. */
+      async function guestStatus(now: number, target: number, windowCut: boolean): Promise<void> {
+        if (!guestId) return;
+        const payload = JSON.stringify({
+          preheated: guestOpen !== null,
+          heating: heaterIds.some((id) => readRelayState(eqOf(id)) === true),
+          target,
+          cut: windowCut ? "window" : null,
+          ownerMode: mode,
+        });
+        if (payload === guestStatusJson || now - guestStatusAt < GUEST_STATUS_EVERY_MS) return;
+        const previous = guestStatusJson;
+        guestStatusJson = payload;
+        guestStatusAt = now;
+        try {
+          const result = await ctx.dispatchOrder(guestId, "thermostat_status", payload);
+          if (result.success) {
+            warned.delete("guest-status");
+            return;
+          }
+          warnOnce("guest-status", `Thermostat voyageur : état refusé (${result.error ?? "raison inconnue"})`);
+        } catch (err: unknown) {
+          warnOnce("guest-status", `Thermostat voyageur : état non transmis (${messageOf(err)})`);
+        }
+        guestStatusJson = previous;
+      }
+
       async function driveTick(now: number, temp: number | null, windowOpen: boolean): Promise<void> {
         snapshotForecast(now);
         const out = outside(now);
@@ -2066,8 +2237,12 @@ export function createRecipe(): RecipeDefinition {
           if (!driven) await release("fin du confort forcé");
         }
 
+        guestRefresh(now, stay);
+        const guest = guestDrive(now, stay);
+        guestNow = guest;
+
         const verdict: Verdict =
-          mode === "comfort"
+          mode === "comfort" || guest
             ? { level: "comfort", phase: "plan", nextCheckAt: null, events: [] }
             : occupancy.tick({
                 now,
@@ -2079,7 +2254,7 @@ export function createRecipe(): RecipeDefinition {
         for (const e of verdict.events) ctx.log(e.text, e.level);
         save("occupancy", occupancy.snapshot());
 
-        let target = levelTemp(verdict.level);
+        let target = guest ? guest.target : levelTemp(verdict.level);
         const planned = levelTemp(planAt(occCfg, now, stay));
 
         // Pre-heat: the plan is about to ask for more than the room has.
@@ -2089,8 +2264,10 @@ export function createRecipe(): RecipeDefinition {
           ctx.log(`Préchauffe annulée : le plan ne demande plus ${preheat.target} °C à ${hm(preheat.until)}`);
           preheat = null;
         }
+        // The guest holds a constant target until departure: nothing to get ready for.
+        if (guest) preheat = null;
         let preheatDueAt: number | null = null;
-        if (mode === "auto" && temp !== null && !preheat) {
+        if (mode === "auto" && temp !== null && !preheat && !guest) {
           const rise = nextRise(now, Math.max(planned, target), stay);
           if (rise) {
             const reach = timeToReach(model, temp, rise.target, now, out.outdoorAt, out.sunAt);
@@ -2126,7 +2303,7 @@ export function createRecipe(): RecipeDefinition {
           want = heating ? temp < target + 0.2 : temp < target - 0.3;
 
           // Coasting: let the room's inertia carry it to a lower target.
-          const plannedTarget = target === planned && !preheat && mode === "auto";
+          const plannedTarget = target === planned && !preheat && mode === "auto" && !guest;
           const drop = plannedTarget ? nextDrop(now, target, stay) : null;
           const allowed =
             drop !== null &&
@@ -2160,7 +2337,14 @@ export function createRecipe(): RecipeDefinition {
           heating = want;
           save("heating", heating);
         }
+        const ordersBefore = onOrders;
         for (const id of heaterIds) await applyTarget(id, want ? "on" : "off", now);
+        // Radiators handed back to their own thermostat (mute sensor) were not closed to heat.
+        if (guestId && want && why !== "mute" && onOrders > ordersBefore) {
+          lastHeatedAt = now;
+          save("lastHeatedAt", now);
+          guestOpenFromHeat(now, stay);
+        }
         persist();
         // "mute" fails open: the relays are on, but not because the recipe judged the room cold.
         watchFault(now, temp, target, want && why !== "mute" && why !== "coast" && why !== "sun", prevHeating, windowOpen);
@@ -2168,6 +2352,7 @@ export function createRecipe(): RecipeDefinition {
         feedLearning(now, temp, out, windowOpen);
 
         publish("target", target);
+        await guestStatus(now, target, why === "window");
         // A raised fault overrides heating/idle, never a window cut or a sensor fault.
         const faulty = fault !== null && !why;
         publish("status", faulty ? "fault" : why || (want ? "heating" : "idle"));
@@ -2207,18 +2392,24 @@ export function createRecipe(): RecipeDefinition {
         const drop = contacts === true ? false : evaluateDrop(now, temp, suspended);
         const windowOpen = contacts === true || drop;
 
+        const stayRead = guestId ? stayNow() : null;
+        guestRefresh(now, stayRead);
+        guestNoteIgnored(stayRead);
+
         if (mode === "off") {
           if (heaterIds.some((id) => commanded.get(id) === "off")) {
             await release("recette en pause");
           }
           publish("status", "paused");
           publish("summary", "Pause — radiateurs rendus");
+          await guestStatus(now, frostTemp, false);
           return;
         }
 
         if (mode === "frost") {
           await frostTick(now, temp, windowOpen);
           publish("summary", `Absent — hors-gel ${frostTemp} °C`);
+          await guestStatus(now, frostTemp, false);
           return;
         }
 
@@ -2252,7 +2443,7 @@ export function createRecipe(): RecipeDefinition {
 
       // ── Wiring ────────────────────────────────────────────
 
-      const watched = new Set<string>([sensorId, ...heaterIds, ...windowIds, ...motionIds, staysId].filter(Boolean));
+      const watched = new Set<string>([sensorId, ...heaterIds, ...windowIds, ...motionIds, staysId, guestId].filter(Boolean));
       unsubs.push(
         ctx.eventBus.onType("equipment.data.changed", (event) => {
           const id = String(event.equipmentId ?? "");

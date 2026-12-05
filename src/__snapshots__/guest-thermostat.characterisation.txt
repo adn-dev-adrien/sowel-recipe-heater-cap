@@ -1,0 +1,93 @@
+6 08:00 undefined|undefined|undefined|off
+6 08:01 7|idle|Préchauffe <heure> · arrivée 16:00|off
+6 11:55 7|idle|Vide — arrivée 06/12 16:00|off
+6 11:59 20|heating|Préchauffe → 20 °C à 16:00|on
+6 15:50 20|idle|Préchauffe → 20 °C à 16:00|off
+6 16:00 20|idle|Séjour : jour 20 °C|off
+6 16:21 20|heating|Séjour : jour 20 °C|on
+6 16:35 20|idle|Séjour : jour 20 °C|off
+6 17:07 20|heating|Séjour : jour 20 °C|on
+6 17:21 20|idle|Séjour : jour 20 °C|off
+6 17:53 20|heating|Séjour : jour 20 °C|on
+6 18:07 20|idle|Séjour : jour 20 °C|off
+6 18:40 20|heating|Séjour : jour 20 °C|on
+6 18:54 20|idle|Séjour : jour 20 °C|off
+6 19:26 20|heating|Séjour : jour 20 °C|on
+6 19:40 20|idle|Séjour : jour 20 °C|off
+6 20:12 20|heating|Séjour : jour 20 °C|on
+6 20:26 20|idle|Séjour : jour 20 °C|off
+6 20:59 20|heating|Séjour : jour 20 °C|on
+6 21:05 20|coast|Roue libre — l'inertie suffit|off
+6 22:00 17|idle|Préchauffe <heure> · séjour : nuit 17 °C|off
+7 00:42 17|heating|Préchauffe <heure> · séjour : nuit 17 °C|on
+7 00:55 17|idle|Préchauffe <heure> · séjour : nuit 17 °C|off
+7 01:35 17|heating|Préchauffe <heure> · séjour : nuit 17 °C|on
+7 01:48 17|idle|Préchauffe <heure> · séjour : nuit 17 °C|off
+7 02:28 17|heating|Préchauffe <heure> · séjour : nuit 17 °C|on
+7 02:41 17|idle|Préchauffe <heure> · séjour : nuit 17 °C|off
+7 03:21 17|heating|Préchauffe <heure> · séjour : nuit 17 °C|on
+7 03:34 17|idle|Préchauffe <heure> · séjour : nuit 17 °C|off
+7 04:14 17|heating|Préchauffe <heure> · séjour : nuit 17 °C|on
+7 04:27 17|idle|Préchauffe <heure> · séjour : nuit 17 °C|off
+7 05:07 17|heating|Préchauffe <heure> · séjour : nuit 17 °C|on
+7 05:20 17|idle|Préchauffe <heure> · séjour : nuit 17 °C|off
+7 05:30 17|idle|Séjour : nuit 17 °C|off
+7 05:31 20|heating|Préchauffe → 20 °C à 07:00|on
+7 06:50 20|idle|Préchauffe → 20 °C à 07:00|off
+7 07:00 20|idle|Séjour : jour 20 °C|off
+7 07:22 20|heating|Séjour : jour 20 °C|on
+7 07:36 20|idle|Séjour : jour 20 °C|off
+7 08:08 20|heating|Séjour : jour 20 °C|on
+7 08:22 20|idle|Séjour : jour 20 °C|off
+7 08:55 20|heating|Séjour : jour 20 °C|on
+7 09:00 17|idle|Pièce vide — 17 °C|off
+7 12:35 17|heating|Pièce vide — 17 °C|on
+7 12:48 17|idle|Pièce vide — 17 °C|off
+7 13:28 17|heating|Pièce vide — 17 °C|on
+7 13:41 17|idle|Pièce vide — 17 °C|off
+7 14:21 17|heating|Pièce vide — 17 °C|on
+7 14:34 17|idle|Pièce vide — 17 °C|off
+7 15:14 17|heating|Pièce vide — 17 °C|on
+7 15:27 17|idle|Pièce vide — 17 °C|off
+7 16:07 17|heating|Pièce vide — 17 °C|on
+7 16:20 17|idle|Pièce vide — 17 °C|off
+7 17:00 17|heating|Pièce vide — 17 °C|on
+7 17:13 17|idle|Pièce vide — 17 °C|off
+7 17:53 17|heating|Pièce vide — 17 °C|on
+7 18:06 17|idle|Pièce vide — 17 °C|off
+7 18:46 17|heating|Pièce vide — 17 °C|on
+7 18:59 17|idle|Pièce vide — 17 °C|off
+7 19:39 17|heating|Pièce vide — 17 °C|on
+7 19:52 17|idle|Pièce vide — 17 °C|off
+7 20:32 17|heating|Pièce vide — 17 °C|on
+7 20:45 17|idle|Pièce vide — 17 °C|off
+7 21:25 17|heating|Pièce vide — 17 °C|on
+7 21:38 17|idle|Pièce vide — 17 °C|off
+7 22:00 17|idle|Préchauffe <heure> · séjour : nuit 17 °C|off
+7 22:18 17|heating|Préchauffe <heure> · séjour : nuit 17 °C|on
+7 22:31 17|idle|Préchauffe <heure> · séjour : nuit 17 °C|off
+7 23:11 17|heating|Préchauffe <heure> · séjour : nuit 17 °C|on
+7 23:24 17|idle|Préchauffe <heure> · séjour : nuit 17 °C|off
+8 00:04 17|heating|Préchauffe <heure> · séjour : nuit 17 °C|on
+8 00:17 17|idle|Préchauffe <heure> · séjour : nuit 17 °C|off
+8 00:57 17|heating|Préchauffe <heure> · séjour : nuit 17 °C|on
+8 01:10 17|idle|Préchauffe <heure> · séjour : nuit 17 °C|off
+8 01:50 17|heating|Préchauffe <heure> · séjour : nuit 17 °C|on
+8 02:03 17|idle|Préchauffe <heure> · séjour : nuit 17 °C|off
+8 02:43 17|heating|Préchauffe <heure> · séjour : nuit 17 °C|on
+8 02:56 17|idle|Préchauffe <heure> · séjour : nuit 17 °C|off
+8 03:36 17|heating|Préchauffe <heure> · séjour : nuit 17 °C|on
+8 03:49 17|idle|Préchauffe <heure> · séjour : nuit 17 °C|off
+8 04:29 17|heating|Préchauffe <heure> · séjour : nuit 17 °C|on
+8 04:42 17|idle|Préchauffe <heure> · séjour : nuit 17 °C|off
+8 05:20 17|idle|Séjour : nuit 17 °C|off
+8 05:22 20|heating|Préchauffe → 20 °C à 07:00|on
+8 06:50 20|idle|Préchauffe → 20 °C à 07:00|off
+8 07:00 20|idle|Séjour : jour 20 °C|off
+8 07:21 20|heating|Séjour : jour 20 °C|on
+8 07:35 20|idle|Séjour : jour 20 °C|off
+8 08:07 20|heating|Séjour : jour 20 °C|on
+8 08:21 20|idle|Séjour : jour 20 °C|off
+8 08:54 20|heating|Séjour : jour 20 °C|on
+8 09:00 17|idle|Pièce vide — 17 °C|off
+8 10:00 7|idle|Logement vide — 7 °C|off
